@@ -33,8 +33,10 @@ if(MSVC)
   endforeach()
 endif()
 if(MINGW)
-  # MinGW fallback build: keep the injected DLL free of libstdc++/libgcc/winpthread DLL dependencies.
+  # MinGW fallback build: keep the injected DLL and portable connector free of
+  # libstdc++/libgcc/winpthread DLL dependencies so they run on clean Windows PCs.
   target_link_options(QyokalaClientBridge PRIVATE -static)
+  target_link_options(QyokalaConnect PRIVATE -static)
   # These three entry points use wmain; MinGW needs -municode to link them.
   foreach(target QyokalaConnect QyokalaBridgeChecks QyokalaPrivateUserDataChecks)
     target_link_options(${target} PRIVATE -municode)

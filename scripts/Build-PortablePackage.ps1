@@ -7,7 +7,8 @@ param(
     [string]$Generator = '',
     [switch]$SkipRustBuild,
     [switch]$SkipBridgeBuild,
-    [switch]$SkipZip
+    [switch]$SkipZip,
+    [switch]$ResetConfig
 )
 
 Set-StrictMode -Version Latest
@@ -119,8 +120,33 @@ try {
     $parentDir = Split-Path -Parent $OutputDirectory
     $leafName = Split-Path -Leaf $OutputDirectory
     $marker = Join-Path $parentDir (".$leafName.qyokala-portable.marker")
+    $preserveDir = Join-Path $parentDir (".$leafName.preserve-backup")
+    if (Test-Path -LiteralPath $preserveDir) {
+        Remove-Item -LiteralPath $preserveDir -Recurse -Force
+    }
     if (Test-Path -LiteralPath $OutputDirectory) {
         if ((Test-Path -LiteralPath $marker -PathType Leaf) -or $leafName -eq 'SilverPalace-Portable') {
+            $running = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+                $_.ExecutablePath -and $_.ExecutablePath.StartsWith($OutputDirectory, [System.StringComparison]::OrdinalIgnoreCase)
+            })
+            if ($running.Count -gt 0) {
+                $names = ($running | ForEach-Object { "$($_.Name)(PID $($_.ProcessId))" }) -join ', '
+                throw "便携包内仍有进程正在运行，请先关闭后再打包：$names"
+            }
+            New-Item -ItemType Directory -Path $preserveDir -Force | Out-Null
+            # Always preserve local save databases and user-edited JSON configs unless -ResetConfig is set.
+            $oldState = Join-Path $OutputDirectory 'server\state'
+            if (Test-Path -LiteralPath $oldState) {
+                Move-Item -LiteralPath $oldState -Destination (Join-Path $preserveDir 'state') -Force
+            }
+            if (-not $ResetConfig) {
+                foreach ($cfgName in @('config.json', 'server.json')) {
+                    $oldCfg = Join-Path $OutputDirectory $cfgName
+                    if (Test-Path -LiteralPath $oldCfg -PathType Leaf) {
+                        Copy-Item -LiteralPath $oldCfg -Destination (Join-Path $preserveDir $cfgName) -Force
+                    }
+                }
+            }
             Remove-Item -LiteralPath $OutputDirectory -Recurse -Force
         } else {
             throw "Refusing to overwrite unrecognized directory: $OutputDirectory"
@@ -203,7 +229,7 @@ try {
         gate_port = 31214
         manage_launcher_junction = $true
         prepare_mode = 'auto'
-        allow_installed_fallback = $false
+        allow_installed_fallback = (-not $copiedKeys)
     }
     Write-Utf8JsonFile -Path (Join-Path $OutputDirectory 'config.json') -Value $clientConfig
 
@@ -214,6 +240,25 @@ try {
         gate_port = 31214
     }
     Write-Utf8JsonFile -Path (Join-Path $OutputDirectory 'server.json') -Value $serverConfig
+
+    # Restore preserved configs and save databases over freshly written defaults.
+    if (Test-Path -LiteralPath $preserveDir) {
+        foreach ($cfgName in @('config.json', 'server.json')) {
+            $savedCfg = Join-Path $preserveDir $cfgName
+            if (Test-Path -LiteralPath $savedCfg -PathType Leaf) {
+                Copy-Item -LiteralPath $savedCfg -Destination (Join-Path $OutputDirectory $cfgName) -Force
+                Write-Host "Preserved existing $cfgName (pass -ResetConfig to regenerate defaults)."
+            }
+        }
+        $savedState = Join-Path $preserveDir 'state'
+        if (Test-Path -LiteralPath $savedState) {
+            foreach ($stateItem in Get-ChildItem -LiteralPath $savedState -Force) {
+                Copy-Item -LiteralPath $stateItem.FullName -Destination (Join-Path $OutputDirectory 'server\state') -Recurse -Force
+            }
+            Write-Host 'Preserved existing server/state save databases.'
+        }
+        Remove-Item -LiteralPath $preserveDir -Recurse -Force
+    }
 
     $readme = @"
 白银之城本地私服 · 便携一键启动包
