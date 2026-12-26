@@ -403,6 +403,10 @@ if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)
                 "wait_task_gift"=>self.affinity_has_gift(kind,task,positive(p(1))?)?,
                 "wait_letter_read"=>self.letter_condition(positive(p(1))?,None)?,
                 "wait_letter_reply"=>self.letter_condition(positive(p(1))?,Some(nonnegative(p(2))?))?,
+                "wait_book_read"=>{let item=positive(p(1))?;check(self.content.table("collectibles","c_collectionbookcontenttable").iter().any(|r|i(r,"ItemID")==item),"Authored collection book unavailable")?;!query(self.db()?,"SELECT 1 AS present FROM qy_book_read WHERE role=?1 AND item=?2",params![self.role()?,item])?.is_empty()},
+                "wait_guide_complete"=>{let guide=positive(p(1))?;check(self.content.guide_steps.contains_key(&guide),"Authored guide unavailable")?;!query(self.db()?,"SELECT 1 AS present FROM qy_guide_state WHERE role=?1 AND guide=?2 AND completed=1",params![self.role()?,guide])?.is_empty()},
+                "wait_shop_purchase"=>{let shop=positive(p(1))?;check(self.shop_has_goods(shop),"Authored shop unavailable")?;self.shop_purchased(shop)?},
+                "activate_quest"=>{let child=positive(p(1))?;let child_kind=positive(p(2))?;let visibility=nonnegative(p(3))?;check(visibility<=1,"Authored quest activation flag invalid")?;check((child_kind,child)!=(kind,task)&&self.content.tasks.contains_key(&(child_kind,child)),"Invalid authored activation quest")?;if !applied&&self.quest(child_kind,child)?.is_none(){notifications.push(self.quest_notification(self.quest_begin(child_kind,child)?,"ETASK_ACTION_UPDATE_TYPE_NEW")?);}effect=true;true},
                 _=>{return Err(RuleViolation(format!("Rust dependency for quest operation {op} is still pending")).into())}
             };
             if complete{if effect{self.db()?.execute("INSERT OR IGNORE INTO qy_quest_effect VALUES(?1,?2,?3,?4)",params![self.role()?,kind,task,id])?;}self.action_progress(kind,task,id,1)?;

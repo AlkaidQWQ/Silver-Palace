@@ -16,10 +16,13 @@ mechanic or a playable campaign.
 | Character/Motive progression | Character levels/breakthrough, Motive Amplify/refinement/breakthrough/decomposition, slot swaps/locks/skins, talent/constellation and combined attributes |
 | Combat | Native encounter identity/UID/seed, encrypted attribute groups, verified temporary story profiles, result validation and cleanup |
 | Quest lifecycle | Accept/activate/reset, reports, monotonic progress, local variables, tracking, bounded pump, rewards, successors and interrupted-encounter checkpoint recovery |
-| Quest actions | All 24 configured operations in quest_action_rules.json, plus client reports and admitted map-arrival types 4/46; missing semantics remain pending |
+| Quest actions | All 28 configured operations in quest_action_rules.json, plus client reports and admitted map-arrival types 4/46; missing semantics remain pending |
 | Travel | Map admission/physical level checks, savepoint/teleport permissions, staged spawn, persisted intents, immutable parallel-world entry/return and stale-position rejection |
 | Menus | City Events, sign-in/task activities, Agenda/Abyss read preview, static currency Store/NPC shops, Phase Plan, achievements, Detective Talents |
 | Cases/letters | Native clue/evidence ownership, deductions/board stages, publication/backtracking/rewards/video validation; quest-triggered letters/read/reply/costs/reward claims |
+| World collectibles | Static collectible placement (`p_worldcollectobjtable`), per-object collect/destroy via `CS_COLLECTION_GET_LIST` / `CS_COLLECTION_OPERATE`, fixed-drop rewards resolved through `p_droptable_system`, idempotent `qy_collection` state; still-locked objects report ECS_LOCK. Templates with an empty `DropID` (including `CollectionDropID` containers) now return FORBIDDEN and remain collectable rather than being consumed for zero reward. Dynamic child spawning (`p_collectiondroptable`), battle/task-spawned collectibles and `SC_COLLECTION_DATA_NTF` are not modelled yet |
+| Functional NPC positions | `CS_NPC_POS_REQ` (up to 2000 MapIDs) and `CS_NPC_POS_BY_ID_REQ` (up to 200 IDs) serve `p_functionalnpctable` (`P_FunctionalNPCTable`, 273 rows) positions and rotations as scale-100 `Vector3Int` (`npc` content domain); replaces the empty `contracts` stub and `FORBIDDEN` rejection |
+| Affinity memoir & events | Persisted per-role `qy_affinity_memoir` records served by `CS_REQ_AFFINITY_MEMOIR_EVENT_LIST`, marked read via `CS_REQ_AFFINITY_READ_MEMOIR_EVENT` (returns full per-character `read_ids` and syncs `red_point_info.read_memoir_events`), favorited via `CS_REQ_AFFINITY_MEMOIR_FAVORITE`, and pushed via `SC_AFFINITY_MEMOIR_EVENT_ADD_NTF`. Records come from `IsRecord` `p_affinityevent` rules (15, 17, 20-27 excluding types absent from `c_affinityevent`), `SetAsAssistant` (15), and gift `AffinityStageUp` (21); validated against `c_affinityevent` `Titles`/`Contents` and `RecordArgs` with one card per `(char_uid, event_type, param)` local idempotency policy. `CS_REQ_AFFINITY_EVENT` applies `p_affinityevent` `LimitType`/`LimitValue`/`IntArgs` limits and `DailyMaxEventAffinityValue` cap (`qy_affinity_event_limit`, `qy_affinity_event_day`). `CS_REQ_AFFINITY_ASSISTANT` sets/cancels `c_affinityassistantpos` slots and displaces occupants; `CS_REQ_AFFINITY_READ_MEMOIR_PHOTO` marks unlocked photos read; `CS_REQ_AFFINITY_SET_COVER_PHOTO` sets/clears unlocked covers; Souvenir (25) unlocks its `c_affinitymemoir` photo. All three tables are also created by additive v12 profile migration |
 | Other state | Affinity/gifts/quotas, world time/weather, saved/temporary teams, vehicles, graphic/rookie guides, collectibles/profile settings, region/exposure queries |
 | Social/admin | Per-account bot/history/read states, max/grant/unlock/debug quest commands, explicit local practice signal |
 | Compatibility reads | Existing starter read/pair contracts, language and friend settings; an empty contract is not a completed mechanic |
@@ -34,9 +37,40 @@ checks that were actually executed.
 ## Unavailable or not established
 
 - Quest types absent from configured rules and special lifecycle/travel paths
-  retain pending reasons: types 9, 10, 23, 27, 28, 33, 43, 51, 52 and 54,
-  covering 332 authored actions in this snapshot. Run `--audit-content` for
-  the current list and counts, or read [the captured report](RUST-CONTENT-AUDIT.json).
+  retain pending reasons: types 9, 10, 23, 28, 33 and 43, covering 12
+  required authored actions in this snapshot. A further 207 type-23 rows are
+  step `fail_action` conditions that the pump never executes, and 10 type-23
+  rows are not referenced by any current step; both are reported separately by
+  `--audit-content`. Run `--audit-content` for the current list and counts, or
+  read [the captured report](RUST-CONTENT-AUDIT.json). Types 27, 51, 52 and 54
+  now have validated local rules (`wait_book_read`, `wait_guide_complete`,
+  `wait_shop_purchase`, `activate_quest`); type 52 is backed by the buff-shop
+  catalog (p_shopbufftable rows for groups 1/4) and qy_shop_purchase, grounding
+  `wait_shop_purchase` in the shop-202 ordering UI; `runtime_verified` stays
+  false. Buff-shop food purchases are granted as inventory items because the
+  AddBuffEffect satiety side effect is not modelled yet.
+- Affinity subsystems `CS_REQ_AFFINITY_COUPLE_ACTION`,
+  `CS_REQ_AFFINITY_ACCEPT_DATE_TASK`, `CS_REQ_AFFINITY_INVITE_START` and
+  `CS_REQ_AFFINITY_ROLLBACK_TASK` remain unimplemented. Memoir recording covers
+  `IsRecord` `p_affinityevent` types with `c_affinityevent` config (15, 17, 20-27),
+  deduplicated per `(char_uid, event_type, param)` as a documented local
+  idempotency policy. Event triggers for `PoiTaskFinished`/`WorldBattle`/
+  `OpenChest`/`LetterReceived` and non-Souvenir photo unlocks are not yet wired
+  into those gameplay subsystems, and date tasks/couple actions have no
+  `completed_*` progression yet.
+- Story temporary teams remain limited to the two prologue sources
+  (100010135/team 13 and 100010146/team 12). Other authored world sources such
+  as 1100216/team 16 (task 11002 steps 11002024-11002025, protagonist + 劳伦)
+  are rejected with the explicit temporary-team error until their training and
+  attribute profiles are generated.
+- Skip profiles seed the skipped checkpoint task rewards (600000, 600001) and
+  the story character granted by task 11001 step 11001001 (劳伦, item
+  11041006), so a Skip save starts at team level 6 instead of level 1 with no
+  companion. Existing v12 Skip profiles whose checkpoint receipts still carry
+  the legacy `'Local skip checkpoint; no quest reward imported or granted'`
+  marker (or lack those receipts) are backfilled once inside the additive
+  migration transaction and have their receipt detail updated, so later logins
+  never double-grant.
   Several rules are derived local mappings, explicitly marked
   `runtime_verified: false` in the source metadata.
 - Legacy case/evidence references absent from this build, unrecovered condition
@@ -47,6 +81,10 @@ checks that were actually executed.
 - Abyss is a metadata/menu preview, without fabricated stars, battle settlement
   or rewards. Housing placement, patrol spawn rules/coordinates absent from
   metadata, fiat purchases, timed stock and unknown item effects stay gated.
+  Exposure monster-list replies omit `NPCGroupIDList` entries that have no
+  authored `p_npcgroupenterbattle` rule so subregion caches succeed, and patrol
+  cooldown queries return `result = 0` with an empty `cd_monsters` list instead
+  of code 100.
 - Existing empty starter contracts (for example monthly-card/lock-picking state)
   retain their limited scope. Follow-reward claims now return unavailable
   rather than acknowledging a reward without granting one.

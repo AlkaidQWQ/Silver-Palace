@@ -7,6 +7,7 @@ mod cases;
 mod characters;
 mod clock;
 mod collectibles;
+mod collection;
 pub mod content;
 mod economy;
 mod economy_operations;
@@ -19,6 +20,7 @@ mod guides;
 mod letters;
 mod milestones;
 pub mod motives;
+mod npcs;
 mod progression;
 mod quest_actions;
 mod quests;
@@ -268,6 +270,9 @@ impl Game {
         if let Some(replies) = self.collectibles(name, request)? {
             return Ok(replies);
         }
+        if let Some(replies) = self.collection(name, request)? {
+            return Ok(replies);
+        }
         if let Some(replies) = self.store(name, request)? {
             return Ok(replies);
         }
@@ -320,6 +325,9 @@ impl Game {
             return Ok(replies);
         }
         if let Some(replies) = self.world(name, request, connection, port)? {
+            return Ok(replies);
+        }
+        if let Some(replies) = self.npcs(name, request)? {
             return Ok(replies);
         }
         if let Some(replies) = self.feature_requests(name, request)? {

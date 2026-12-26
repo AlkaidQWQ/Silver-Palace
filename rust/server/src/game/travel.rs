@@ -336,15 +336,22 @@ impl Game {
                         .iter()
                         .filter(|r| i(r, "NPCGroupID") == id)
                         .collect::<Vec<_>>();
+                    // NPCGroupIDList may reference non-battle group IDs that have no
+                    // p_npcgroupenterbattle rule (e.g. 30310001 in 100001004001). Omit those
+                    // groups from npcgroup_data; failing the whole subregion makes the client
+                    // drop its cache and retry with a toast every CheckRegionInterval (1s).
+                    let Some(rule) = rules.first() else {
+                        continue;
+                    };
                     if rules.len() != 1
-                        || i(rules[0], "TodTime") != 0
-                        || i(rules[0], "TodWeather") != 0
-                        || flag(rules[0], "Expand")
+                        || i(rule, "TodTime") != 0
+                        || i(rule, "TodWeather") != 0
+                        || flag(rule, "Expand")
                     {
                         result = self.catalog().code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?;
                         break;
                     }
-                    let pairs = rows(rules[0], "EnterBattleList");
+                    let pairs = rows(rule, "EnterBattleList");
                     ensure!(
                         (1..=512).contains(&pairs.len()),
                         "Exposure choice count invalid"
@@ -399,7 +406,9 @@ impl Game {
         }
         let unavailable = self.catalog().code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?;
         if name == "CS_PATROL_MONSTER_REQ" {
-            return Ok(Some(vec![self.r(response, json!({"result":unavailable}))?]));
+            return Ok(Some(vec![
+                self.r(response, json!({"result":0,"cd_monsters":[]}))?,
+            ]));
         }
         let blocks = numbers(r, "block_list");
         if blocks.len() > 512

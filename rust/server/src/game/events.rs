@@ -50,6 +50,26 @@ impl Game {
             json!({"activity_task_id":i(row,"ID"),"progress":progress,"is_finished":progress>=goal,"has_claimed":claimed}),
         )
     }
+    fn activity_info(&self, row: &Value, state: i32) -> Value {
+        json!({
+            "activity_id": i(row, "ID"),
+            "activity_type": i(row, "Type"),
+            "start_time": 0,
+            "end_time": 0,
+            "state": state,
+            "sort_id": i(row, "SortID"),
+            "show_permanent_in_limited_tab": i(row, "ShowUnlimitedActivityInLimitedTab"),
+            "lock_display": i(row, "LockDisplay"),
+            "feature_lock": i(row, "FeatureLock"),
+            // Client Lua UpdateActivityDataByServer indexes .task_id on these two
+            // without a nil guard. Empty submessages encode on the wire and decode
+            // as non-nil tables with task_id/task_type defaulting to 0; omitted
+            // message fields would be nil and abort OnReceiveActivityList before
+            // it broadcasts initialization completion.
+            "recommend_task": {"task_id": 0, "task_type": 0},
+            "early_required_task": {"task_id": 0, "task_type": 0},
+        })
+    }
     fn signin_rows(&self, id: i64) -> Vec<&Value> {
         let mut rows: Vec<_> = self
             .content
@@ -113,7 +133,10 @@ impl Game {
     pub(super) fn events(&self, name: &str, r: &Value) -> Result<Option<Vec<Envelope>>> {
         let id = i(r, "activity_id");
         let out=match name{
-        "CS_ACTIVITY_LIST_REQ"=>{let mut activities:Vec<_>=self.content.table("events","p_newactivitytable").iter().filter(|r|self.offered_activity(i(r,"ID"))).collect();activities.sort_by_key(|r|(-i(r,"SortID"),i(r,"ID")));let state=self.content.enum_value("EnmActivityState","ENM_ACTIVITY_STATE_RUNNING")?;vec![self.r("SC_ACTIVITY_LIST_RES",json!({"result":0,"activity_list":{"activity_infos":activities.iter().map(|r|json!({"activity_id":i(r,"ID"),"activity_type":i(r,"Type"),"start_time":0,"end_time":0,"state":state,"sort_id":i(r,"SortID"),"show_permanent_in_limited_tab":i(r,"ShowUnlimitedActivityInLimitedTab"),"lock_display":i(r,"LockDisplay"),"feature_lock":i(r,"FeatureLock")})).collect::<Vec<_>>()}}))?]},
+        // Client-side progress-event report (GlobalEventSub id + opaque args). The
+        // server keeps no global-event progress, so acknowledge the report as-is.
+        "CS_PROGRESS_EVENT_TRIGGER"=>{let args=if r["args"].is_array(){r["args"].clone()}else{json!([])};vec![self.r("SC_PROGRESS_EVENT_TRIGGER",json!({"result":0,"event":i(r,"event"),"args":args}))?]},
+        "CS_ACTIVITY_LIST_REQ"=>{let mut activities:Vec<_>=self.content.table("events","p_newactivitytable").iter().filter(|r|self.offered_activity(i(r,"ID"))).collect();activities.sort_by_key(|r|(-i(r,"SortID"),i(r,"ID")));let state=self.content.enum_value("EnmActivityState","ENM_ACTIVITY_STATE_RUNNING")?;vec![self.r("SC_ACTIVITY_LIST_RES",json!({"result":0,"activity_list":{"activity_infos":activities.iter().map(|r|self.activity_info(r,state)).collect::<Vec<_>>()}}))?]},
         "CS_ACTIVITY_UNLOCK_REQ"=>vec![self.r("SC_ACTIVITY_UNLOCK_RES",json!({"result":if self.offered_activity(id){0}else{self.invalid()?},"activity_id":id}))?],
         "CS_SIGNIN_ACTIVITY_DATA"=>{if self.signin_rows(id).is_empty(){vec![self.r("SC_SIGNIN_ACTIVITY_DATA",json!({"result":self.invalid()?}))?]}else{vec![self.r("SC_SIGNIN_ACTIVITY_DATA",json!({"result":0,"activity_data":self.signin_data(id)?}))?]}},
         "CS_SIGNIN_ACTIVITY_REWARD"=>{let result=self.economic_tx(||{let rewards=self.signin_rows(id);check(!rewards.is_empty(),"Unknown attendance activity")?;let attendance=self.attendance(id,rewards.len())?;let claimed=self.unlocks(&format!("signin_{id}"))?;let mut last=claimed.iter().copied().max().unwrap_or(0);let mut changes=Vec::new();let mut granted=Vec::new();for r in rewards.into_iter().filter(|r|i(r,"Day")<=attendance&&!claimed.contains(&i(r,"Day"))){for (mut item,count) in reward_pairs(r,"Items")?{check(self.supports_item(item),"Sign-in reward is unsupported")?;let d=self.content.item(item).unwrap();if i(d,"UseType")==self.effect("AddCharacter")&&self.owned(item)?!=0{item=i(self.content.row("catalog","p_charactertable",numbers(d,"Param").first().copied().unwrap_or(0)).context("Sign-in character missing")?,"Awaken_Item_Id");check(self.supports_item(item),"Duplicate awakening item unsupported")?;}changes.extend(self.exchange(&[],&[(item,count)],&format!("signin:{id}:{}",i(r,"Day")),self.content.enum_value("EnmItemReason","ENM_ITEM_CHANGE_TASK_ACTIVITY")?)?);granted.push(json!({"item_id":item,"count":count}));}last=i(r,"Day");self.unlock(&format!("signin_{id}"),last)?;}

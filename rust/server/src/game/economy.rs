@@ -233,6 +233,19 @@ impl Game {
                 "Invalid stamina item",
             );
         }
+        if u == self.effect("AddBuffEffect") {
+            // Buff-shop food carries a p_itemeffecttable entry. The edible buff and
+            // satiety side effect are not modelled yet; the purchased item is stored
+            // in the bag rather than consumed.
+            return check(
+                args.len() == 1
+                    && self
+                        .content
+                        .row("economy", "p_itemeffecttable", id)
+                        .is_some(),
+                "Item buff effect template is unavailable",
+            );
+        }
         for (effect, source, tables) in [
             (
                 "AddEquipment",
@@ -365,7 +378,7 @@ impl Game {
         clippy::too_many_arguments,
         reason = "Recursive grant expansion keeps source, audit reason and bounded graph state together"
     )]
-    fn grant_core(
+    pub(super) fn grant_core(
         &self,
         item: i64,
         count: i64,

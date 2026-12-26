@@ -1,5 +1,27 @@
 # Rust validation checkpoint — 2026-12-15
 
+> Later update (2026-12-25/26): quest types 27, 51, 52 and 54 are configured
+> as local `wait_book_read`, `wait_guide_complete`, `wait_shop_purchase` and
+> `activate_quest` rules; type 52 is backed by the buff-shop catalog
+> (p_shopbufftable) and qy_shop_purchase. `CS_START_BATTLE` is acknowledged for
+> registered encounters. Skip profiles receive the authored main-city savepoint
+> 12020006 spawn, the skipped checkpoint rewards (600000/600001) and the story
+> character 劳伦 from task 11001 step 11001001. Temporary story teams besides
+> the two prologue sources remain unsupported. Static world collectibles
+> (treasure chests) now serve `CS_COLLECTION_GET_LIST` / `CS_COLLECTION_OPERATE`
+> and grant their `p_droptable_system` fixed drops with idempotent `qy_collection`
+> state. DropID-less container collects are rejected without consuming the
+> object. `CS_NPC_POS_REQ` and `CS_NPC_POS_BY_ID_REQ` serve authored
+> `p_functionalnpctable` positions at scale-100 fixed point (`npc` domain).
+> Affinity memoir now persists `qy_affinity_memoir` records with list/read/
+> favorite protocols and `SC_AFFINITY_MEMOIR_EVENT_ADD_NTF`, and implements
+> `CS_REQ_AFFINITY_EVENT` (authored `p_affinityevent` limits and daily cap),
+> `CS_REQ_AFFINITY_ASSISTANT`, `CS_REQ_AFFINITY_READ_MEMOIR_PHOTO` and
+> `CS_REQ_AFFINITY_SET_COVER_PHOTO`, with additive v12 profile table migrations.
+> The blocker table below is the
+> 2026-12-15 snapshot; see [the captured audit](RUST-CONTENT-AUDIT.json) for
+> current counts.
+
 ## Rust-only repository checkpoint
 
 The current tree removes the C# server, client tools, test projects, solution,

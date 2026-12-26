@@ -1,6 +1,6 @@
 {
   "client_sha256": "a100d60c3fd46452060778bcb6931c290382a3a83080717ee4e717eebcda0b45",
-  "economy_sha256": "064ba6491ee70d8cf6a83628a78a9bbf535f4517b63048ad44900ba2eb228bd5",
+  "economy_sha256": "f79a952c0ee808135beebc69532447596f5317228a0a6d525b43755c18f570e8",
   "provenance": "Numerical metadata decoded from installed build 1.0.1.1, resources 1.0.1.5. System reward namespace retained explicitly; mono rewards remain separate.",
   "sources": [
     {
@@ -109,5 +109,13 @@
       "source_sha256": "b31038b4bcf082b4fb1ec1c1d1e0369acadb79d1943e7e2c8500b3a5636c3d64"
     }
   ],
-  "enum_source_sha256": "f7633fb5a3809504fa1c7a3802686752825cb3ad4df40cb0bfa8f0e530172d37"
+  "enum_source_sha256": "f7633fb5a3809504fa1c7a3802686752825cb3ad4df40cb0bfa8f0e530172d37",
+  "supplementary_sources": [
+    {
+      "table": "p_itemeffecttable",
+      "rows": 116,
+      "source": "SilverPalace_Data 1.0.1.0 BinData/p_itemeffecttable.json",
+      "raw_sha256": "f7ca4831935ec800bf7df63bb33b5485d9bf5f6b315ffcbc1b42971da7443ebd"
+    }
+  ]
 }

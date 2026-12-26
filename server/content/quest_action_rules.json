@@ -73,6 +73,12 @@
       "runtime_verified": false
     },
     {
+      "type": 27,
+      "operation": "wait_book_read",
+      "evidence": "Six authored rows name OpenBookUI collection-book items (c_collectionbookcontenttable ItemID 21700014-17, 21700063, 21700083); the client opens those books through the BookCollection UI instead of consuming them, and CS_URBAN_MEMORY_READ_BOOK_REQUEST persists the read receipt in qy_book_read that satisfies this wait. Zero-item rows in task 61039900 and non-book item 21800001 remain pending at runtime.",
+      "runtime_verified": false
+    },
+    {
       "type": 31,
       "operation": "select_savepoint",
       "evidence": "Parameters resolve to current savepoint identities, including selections authored before returning from parallel worlds. Ownership and selected savepoint persist by destination world.",
@@ -145,9 +151,27 @@
       "runtime_verified": false
     },
     {
+      "type": 51,
+      "operation": "wait_guide_complete",
+      "evidence": "All three authored values (20002 and 20003) identify p_guideplatformtable guides tracked by guide_steps; the client reports CS_ROOKIE_GUIDE_STEP_COMPLETE_REQ and the server persists completion in qy_guide_state, which satisfies this wait.",
+      "runtime_verified": false
+    },
+    {
+      "type": 52,
+      "operation": "wait_shop_purchase",
+      "evidence": "The sole authored row (1100304000, task 11003 step 11003040 'order at the counter') names shop 202, which p_shoptable marks Type 1 (Buff) with goods groups 1 and 4. Those groups exist only in p_shopbufftable (20100001-3, 20200001-3; items 21207001-3/21207010-12). The client's BuffShop UI queries CS_SHOP_GOODS / CS_SHOP_BUY, and a successful purchase persists qy_shop_purchase for the goods id. The action completes once any shop-202 goods row is recorded as purchased. The satiety/buff side effect of the auto-use items is not modelled; ElapsedTime!=0 buff shops stay gated.",
+      "runtime_verified": false
+    },
+    {
       "type": 53,
       "operation": "grant_task_gift_quota",
       "evidence": "The authored character/count pair matches native TaskGiftQuotaEntry and the client tutorial checks this allowance before gifting. Quota is prepared at current-step activation, independently of character ownership; the attached client guide must still signal completion before the action progresses.",
+      "runtime_verified": false
+    },
+    {
+      "type": 54,
+      "operation": "activate_quest",
+      "evidence": "All 86 authored rows target an existing task in the main namespace (param1, kind 1 in param2) with a 0/1 flag in param3. Wiki objective text at these steps describes starting the target task (70106/70107 -> 70100 'The Resurrection Mystery'; 70106 step 1 -> 70117 'Leave the Research Society'); flag 0 occurs only on hidden helper tasks (e.g. 80713, 80716, 81215, 80432), flag 1 on visible chapter tasks. Local semantics begin the target task only when absent and preserve an existing task; the flag is validated but not interpreted.",
       "runtime_verified": false
     }
   ],
@@ -168,11 +192,6 @@
       "next_evidence": "An official transition trace showing world context, return position and the optional mode flag."
     },
     {
-      "type": 27,
-      "reason": "Item and secondary IDs are present, but zero-item forms and the relationship to use, reading or decryption are unrecovered.",
-      "next_evidence": "A matching item-use/decryption completion request and official quest update."
-    },
-    {
       "type": 28,
       "reason": "The six IDs resolve to repeatable dungeon definitions, but the second parameter does not establish whether the action unlocks, counts or waits for completion.",
       "next_evidence": "Official dungeon entry/completion and quest progress responses."
@@ -186,21 +205,6 @@
       "type": 43,
       "reason": "The sole zero-valued form before returning to the city does not identify a subsystem or native state field.",
       "next_evidence": "Official behavior and packet trace for action 4100800200."
-    },
-    {
-      "type": 51,
-      "reason": "20002 and 20003 resolve to tutorial groups, but the action does not reveal whether it starts, completes, resets or waits for a guide.",
-      "next_evidence": "Official guide state before and after the matching quest action."
-    },
-    {
-      "type": 52,
-      "reason": "202 is a valid shop, but neither ownership nor a historic purchase proves the intended unlock/open/purchase predicate.",
-      "next_evidence": "Official shop and task responses during action 1100304000."
-    },
-    {
-      "type": 54,
-      "reason": "The referenced quests exist, but the final boolean polarity and operation (activation, cancellation or completion) are unknown.",
-      "next_evidence": "Official processing/finished task snapshots for both boolean values."
     }
   ]
 }

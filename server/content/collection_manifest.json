@@ -1,0 +1,22 @@
+{
+  "client_sha256": "a100d60c3fd46452060778bcb6931c290382a3a83080717ee4e717eebcda0b45",
+  "collection_sha256": "a64b19e0fe30dda61851c0453f609f28dc5f1ad36e1442b5bf05c0c725df24be",
+  "scope": "World collection placement and reward configuration; see collection.json scope.",
+  "sources": [
+    {
+      "table": "p_collectiontable",
+      "rows": 431,
+      "source_json_sha256": "3e332f7c990206bf85399348c89dc9ee1351dffa5d6afc512c01f877a874cb94"
+    },
+    {
+      "table": "p_worldcollectobjtable",
+      "rows": 3531,
+      "source_json_sha256": "2f8066651d1efa2b1c0c7ce83460546f64ddb2faf37228928bc4842b5e7eb6d5"
+    },
+    {
+      "table": "c_worldcollectclientdata",
+      "rows": 3531,
+      "source_json_sha256": "1ae0934e000a5a26f744448674d8c26ed5d4a0d6cc9deac012cdefe2c5314de5"
+    }
+  ]
+}

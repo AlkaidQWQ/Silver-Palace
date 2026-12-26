@@ -1,18 +1,57 @@
 [CmdletBinding()]
 param(
     [string]$GameDirectory,
+    [string]$LauncherDirectory,
+    [string]$PrivateUserDirectory,
     [switch]$CheckOnly
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+function Test-Backend {
+    try {
+        $reply = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri 'http://127.0.0.1:31280/health'
+        return $reply.StatusCode -eq 200
+    } catch {
+        return $false
+    }
+}
+
+function Find-LauncherVersionDirectory {
+    param([string]$Root)
+    if ([string]::IsNullOrWhiteSpace($Root) -or -not (Test-Path -LiteralPath $Root -PathType Container)) { return $null }
+    $rootItem = Get-Item -LiteralPath $Root
+    $candidates = @($rootItem) + @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue)
+    foreach ($candidate in $candidates) {
+        $exe = Join-Path $candidate.FullName 'SilverPalaceLauncherGlobal.exe'
+        $ipc = Join-Path $candidate.FullName 'launcher_ipc.dll'
+        if ((Test-Path -LiteralPath $exe -PathType Leaf) -and (Test-Path -LiteralPath $ipc -PathType Leaf)) {
+            return $candidate.FullName
+        }
+    }
+    return $null
+}
 
 try {
     $repo = Split-Path -Parent $PSScriptRoot
     $package = Join-Path $repo 'client_bridge\package'
     foreach ($name in @('QyokalaConnect.exe', 'QyokalaClientBridge.dll', 'Qyokala.ClientBridge.ini', 'Qyokala.InstalledContent.tsv')) {
         if (-not (Test-Path -LiteralPath (Join-Path $package $name) -PathType Leaf)) {
-            throw ('Missing ' + $name + '. Run Build-ClientBridge.cmd first.')
+            throw ('Missing ' + $name + '. Run Build-ClientBridge.cmd and Prepare-ClientContent.cmd resources first.')
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($GameDirectory)) {
+        $GameDirectory = $env:SILVERPALACE_GAME
+    }
+    if ([string]::IsNullOrWhiteSpace($GameDirectory)) {
+        foreach ($candidate in @('G:\SilverPalaceGamesGlobal\Silver Palace', 'E:\SilverPalaceGamesGlobal\Silver Palace')) {
+            if (Test-Path -LiteralPath (Join-Path $candidate 'SilverPalaceClient.exe') -PathType Leaf) {
+                $GameDirectory = $candidate
+                break
+            }
         }
     }
     if ([string]::IsNullOrWhiteSpace($GameDirectory)) {
@@ -25,6 +64,58 @@ try {
     if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
         throw 'The selected folder is not the supported Silver Palace installation root.'
     }
+
+    if ([string]::IsNullOrWhiteSpace($LauncherDirectory)) {
+        $LauncherDirectory = $env:SILVERPALACE_LAUNCHER
+    }
+    if ([string]::IsNullOrWhiteSpace($LauncherDirectory)) {
+        foreach ($candidate in @('E:\SilverPalaceLauncherGlobal', (Join-Path (Split-Path -Parent $install) 'SilverPalaceLauncherGlobal'))) {
+            if (Test-Path -LiteralPath $candidate -PathType Container) {
+                $LauncherDirectory = $candidate
+                break
+            }
+        }
+    }
+    $launcherVersion = Find-LauncherVersionDirectory $LauncherDirectory
+    if ($launcherVersion) {
+        $sibling = Join-Path (Split-Path -Parent $install) 'LauncherSDK'
+        $existing = $null
+        if (Test-Path -LiteralPath $sibling) { $existing = (Get-Item -LiteralPath $sibling).Target }
+        if ($existing -ne $launcherVersion) {
+            if (Test-Path -LiteralPath $sibling) { Remove-Item -LiteralPath $sibling -Force -Recurse -ErrorAction SilentlyContinue }
+            if (-not (Test-Path -LiteralPath $sibling)) {
+                New-Item -ItemType Junction -Path $sibling -Target $launcherVersion | Out-Null
+            }
+        }
+        Write-Host ('Launcher directory: ' + $launcherVersion)
+    } else {
+        Write-Host 'Warning: official launcher directory was not found; --game-userdir may fail.'
+    }
+
+    if ([string]::IsNullOrWhiteSpace($PrivateUserDirectory)) {
+        $PrivateUserDirectory = $env:SILVERPALACE_USERDIR
+    }
+    if ([string]::IsNullOrWhiteSpace($PrivateUserDirectory)) {
+        $PrivateUserDirectory = Join-Path $env:LOCALAPPDATA 'QyokalaPS\UserData'
+    }
+    New-Item -ItemType Directory -Path $PrivateUserDirectory -Force | Out-Null
+
+    if (-not (Test-Backend)) {
+        $server = Join-Path $repo 'target\release\qyokala-server.exe'
+        if (-not (Test-Path -LiteralPath $server -PathType Leaf)) {
+            throw 'Backend is not running and target\release\qyokala-server.exe is missing. Run cargo build --workspace --release --locked -p qyokala-server.'
+        }
+        Write-Host 'Starting local backend on 127.0.0.1:31280 (HTTP) and 31214 (game gateway)...'
+        Start-Process -FilePath $server -ArgumentList '--data', 'server', '--http-port', '31280', '--experimental-gate-port', '31214' -WorkingDirectory $repo -WindowStyle Minimized | Out-Null
+        $ready = $false
+        for ($attempt = 0; $attempt -lt 30; $attempt++) {
+            Start-Sleep -Milliseconds 500
+            if (Test-Backend) { $ready = $true; break }
+        }
+        if (-not $ready) { throw 'The local backend did not become ready on http://127.0.0.1:31280/health.' }
+    }
+    Write-Host 'Backend ready: http://127.0.0.1:31280/health'
+
     $connector = Join-Path $package 'QyokalaConnect.exe'
     & $connector --check $executable
     if ($LASTEXITCODE -ne 0) { throw 'Client/backend check failed. Read the connector message above.' }
@@ -32,9 +123,10 @@ try {
         Write-Host 'Check complete. No game process was launched or attached.'
         exit 0
     }
-    Write-Host 'Open the official launcher with the game closed. Click Start Game once the watcher starts.'
-    Write-Host 'Windows may request UAC consent. The watcher waits up to ten minutes.'
-    & $connector --watch-official $executable
+
+    Write-Host 'Launching the game through the official wrapper with a private user directory...'
+    Write-Host 'Account page: http://127.0.0.1:31280/login'
+    & $connector --game-userdir $executable $PrivateUserDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Client connection failed. Read the connector message and adapter log.' }
     exit 0
 } catch {

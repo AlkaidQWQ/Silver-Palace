@@ -104,6 +104,28 @@ impl Game {
                 }
                 vec![self.r("SC_ENTER_BATTLE", v)?]
             }
+            "CS_START_BATTLE" => {
+                // The request carries only the battle identity subset; locate the
+                // registered encounter by UID, type and field.
+                let uid = r["battle_uid"].as_u64().unwrap_or(0);
+                let kind = i(r, "battle_type");
+                let field = i(r, "battle_field_id");
+                let valid = self.phase == Phase::Entered
+                    && self
+                        .battles
+                        .encounters
+                        .iter()
+                        .any(|(id, (u, _))| *u == uid && id.kind == kind && id.field == field);
+                vec![self.r(
+                    "SC_START_BATTLE",
+                    json!({
+                        "ret": if valid { 0 } else { self.invalid()? },
+                        "battle_uid": uid,
+                        "battle_type": kind,
+                        "battle_field_id": field
+                    }),
+                )?]
+            }
             "CS_LEAVE_BATTLE" => {
                 let identity = Identity::from(r);
                 let uid = r["battle_uid"].as_u64().unwrap_or(0);

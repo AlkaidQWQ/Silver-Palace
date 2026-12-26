@@ -1,3 +1,4 @@
+use super::economy::numbers;
 use super::*;
 use crate::{accounts::TutorialMode, transport::Application};
 use rusqlite::params;
@@ -268,6 +269,7 @@ fn combat_registration_encrypted_rows_and_logout_cleanup_follow_native_identity(
 fn temporary_story_team_uses_verified_profiles_and_preserves_owned_characters() -> Result<()> {
     let mut env = TestGame::new()?;
     let role = env.game.role()?;
+    let owned_before = env.game.characters()?.len();
     env.game.db()?.execute("DELETE FROM offline_quest", [])?;
     env.game.quest_begin(1, 10001)?;
     env.game.map = 205001001001;
@@ -334,7 +336,7 @@ fn temporary_story_team_uses_verified_profiles_and_preserves_owned_characters() 
         env.reply("CS_SET_TMP_TEAM_REQ", json!({}), "SC_SET_TMP_TEAM_RSP")?["result"],
         0
     );
-    assert_eq!(env.game.characters()?.len(), 1);
+    assert_eq!(env.game.characters()?.len(), owned_before);
     assert!(env.game.temporary.characters.is_empty());
     Ok(())
 }
@@ -722,5 +724,983 @@ fn quest_gift_quota_is_prepared_before_its_interaction_signal_and_never_reissued
             .unwrap()
             .is_empty()
     );
+    Ok(())
+}
+#[test]
+fn book_read_and_platform_guide_actions_complete_only_from_persisted_state() -> Result<()> {
+    let mut env = TestGame::new()?;
+    env.game.db()?.execute("DELETE FROM offline_quest", [])?;
+    let (kind, action, definition) = {
+        let ((k, id), a) = env
+            .game
+            .content
+            .actions
+            .iter()
+            .find(|(_, a)| i(a, "server_target_type") == 27 && a["server_param1"] == "21700014")
+            .context("Authored book action missing")?;
+        (*k, *id, a.clone())
+    };
+    let step = i(&definition, "origin_step");
+    let task = i(
+        env.game
+            .content
+            .steps
+            .get(&(kind, step))
+            .context("Book step missing")?,
+        "origin_task_id",
+    );
+    env.game.quest_begin(kind, task)?;
+    env.game.db()?.execute(
+        "UPDATE offline_quest SET step=?1,activated=1 WHERE role=?2 AND type=?3 AND task=?4",
+        params![step, env.game.role()?, kind, task],
+    )?;
+    env.game.quest_pump()?;
+    assert!(query(env.game.db()?,"SELECT 1 AS present FROM offline_quest_action WHERE role=?1 AND type=?2 AND task=?3 AND action=?4",params![env.game.role()?,kind,task,action])?.is_empty());
+    env.game.db()?.execute(
+        "INSERT INTO offline_inventory VALUES(?1,?2,1) ON CONFLICT(role,item) DO UPDATE SET count=excluded.count",
+        params![env.game.role()?, 21700014],
+    )?;
+    assert_eq!(
+        env.call(
+            "CS_URBAN_MEMORY_READ_BOOK_REQUEST",
+            json!({"book_item_id":21700014})
+        )?[0]["result"],
+        0
+    );
+    env.game.quest_pump()?;
+    assert_eq!(
+        query(
+            env.game.db()?,
+            "SELECT progress FROM offline_quest_action WHERE role=?1 AND type=?2 AND task=?3 AND action=?4",
+            params![env.game.role()?, kind, task, action]
+        )?[0]["progress"],
+        1
+    );
+
+    let mut env = TestGame::new()?;
+    env.game.db()?.execute("DELETE FROM offline_quest", [])?;
+    let (kind, action, definition) = {
+        let ((k, id), a) = env
+            .game
+            .content
+            .actions
+            .iter()
+            .find(|(_, a)| i(a, "server_target_type") == 51 && a["server_param1"] == "20002")
+            .context("Authored guide action missing")?;
+        (*k, *id, a.clone())
+    };
+    let step = i(&definition, "origin_step");
+    let task = i(
+        env.game
+            .content
+            .steps
+            .get(&(kind, step))
+            .context("Guide step missing")?,
+        "origin_task_id",
+    );
+    env.game
+        .db()?
+        .execute("DELETE FROM qy_guide_state WHERE guide=20002", [])?;
+    env.game.quest_begin(kind, task)?;
+    env.game.db()?.execute(
+        "UPDATE offline_quest SET step=?1,activated=1 WHERE role=?2 AND type=?3 AND task=?4",
+        params![step, env.game.role()?, kind, task],
+    )?;
+    env.game.quest_pump()?;
+    assert!(query(env.game.db()?,"SELECT 1 AS present FROM offline_quest_action WHERE role=?1 AND type=?2 AND task=?3 AND action=?4",params![env.game.role()?,kind,task,action])?.is_empty());
+    assert_eq!(
+        env.call(
+            "CS_ROOKIE_GUIDE_STEP_COMPLETE_REQ",
+            json!({"guide_id":20002,"step_id":0})
+        )?[0]["result"],
+        0
+    );
+    env.game.quest_pump()?;
+    assert_eq!(
+        query(
+            env.game.db()?,
+            "SELECT progress FROM offline_quest_action WHERE role=?1 AND type=?2 AND task=?3 AND action=?4",
+            params![env.game.role()?, kind, task, action]
+        )?[0]["progress"],
+        1
+    );
+    Ok(())
+}
+#[test]
+fn skip_profile_starts_at_authored_city_spawn_and_activation_begins_target_task() -> Result<()> {
+    let env = TestGame::new()?;
+    let policy: Value = serde_json::from_slice(&std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../server/profile-defaults.json"),
+    )?)?;
+    let spawn = &policy["skip"]["spawn"];
+    let stored = query(
+        env.game.db()?,
+        "SELECT x,y,z FROM offline_position WHERE role=?1 AND map=?2",
+        params![env.game.role()?, i(spawn, "map_id")],
+    )?;
+    assert_eq!(stored.len(), 1);
+    assert_eq!(i(&stored[0], "x"), i(spawn, "x"));
+    assert_eq!(i(&stored[0], "y"), i(spawn, "y"));
+    assert_eq!(i(&stored[0], "z"), i(spawn, "z"));
+
+    env.game.db()?.execute("DELETE FROM offline_quest", [])?;
+    let (kind, action, definition) = {
+        let ((k, id), a) = env
+            .game
+            .content
+            .actions
+            .iter()
+            .find(|(_, a)| i(a, "server_target_type") == 54 && a["server_param1"] == "70117")
+            .context("Authored activation action missing")?;
+        (*k, *id, a.clone())
+    };
+    let step = i(&definition, "origin_step");
+    let task = i(
+        env.game
+            .content
+            .steps
+            .get(&(kind, step))
+            .context("Activation step missing")?,
+        "origin_task_id",
+    );
+    env.game.quest_begin(kind, task)?;
+    env.game.db()?.execute(
+        "UPDATE offline_quest SET step=?1,activated=1 WHERE role=?2 AND type=?3 AND task=?4",
+        params![step, env.game.role()?, kind, task],
+    )?;
+    assert!(env.game.quest(1, 70117)?.is_none());
+    env.game.quest_pump()?;
+    assert!(env.game.quest(1, 70117)?.is_some());
+    assert_eq!(
+        query(
+            env.game.db()?,
+            "SELECT progress FROM offline_quest_action WHERE role=?1 AND type=?2 AND task=?3 AND action=?4",
+            params![env.game.role()?, kind, task, action]
+        )?[0]["progress"],
+        1
+    );
+    Ok(())
+}
+#[test]
+fn skip_profile_starts_the_subquests_mainline_steps_wait_on() -> Result<()> {
+    let env = TestGame::new()?;
+    let role = env.game.role()?;
+    for (task, step) in [(91001i64, 91001001i64), (91003, 91003001)] {
+        let row = query(
+            env.game.db()?,
+            "SELECT step,activated,finished FROM offline_quest WHERE role=?1 AND type=1 AND task=?2",
+            params![role, task],
+        )?;
+        assert_eq!(row.len(), 1, "follow-up task {task} missing");
+        assert_eq!(i(&row[0], "step"), step);
+        assert_eq!(i(&row[0], "activated"), 1);
+        assert_eq!(i(&row[0], "finished"), 0);
+    }
+    for skipped in [41014i64, 99972, 111002] {
+        assert!(
+            query(
+                env.game.db()?,
+                "SELECT 1 AS present FROM offline_quest WHERE role=?1 AND type=1 AND task=?2",
+                params![role, skipped],
+            )?
+            .is_empty(),
+            "unwaited tutorial or helper task {skipped} should not be auto-started"
+        );
+    }
+    // Entering the mind-space map settles the arrival step of the freshly started 91001.
+    env.game.settle_quest_map(212001001001)?;
+    let row = query(
+        env.game.db()?,
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=91001",
+        [role],
+    )?;
+    assert_eq!(i(&row[0], "step"), 91001002);
+    Ok(())
+}
+#[test]
+fn buff_shop_serves_authored_goods_and_shop_order_step_completes_on_purchase() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute("DELETE FROM offline_quest", [])?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,11003,11003040,1,0)",
+        [role],
+    )?;
+
+    let served = env.call("CS_SHOP_GOODS", json!({"shop_id": 202}))?;
+    let reply = served.first().context("shop goods reply missing")?;
+    assert_eq!(i(reply, "result"), 0);
+    let goods = rows(reply, "goods");
+    assert_eq!(goods.len(), 6);
+    assert!(goods.iter().all(|g| flag(g, "precond_met")));
+    assert!(goods.iter().any(|g| i(g, "id") == 20100001));
+
+    env.game.quest_pump()?;
+    let step = query(
+        env.game.db()?,
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    assert_eq!(
+        i(&step[0], "step"),
+        11003040,
+        "order step must wait for a purchase"
+    );
+
+    env.game.db()?.execute(
+        "INSERT INTO qy_wallet VALUES(?1,1,5000) ON CONFLICT(role,type) DO UPDATE SET amount=excluded.amount",
+        [role],
+    )?;
+    let bought = env.call(
+        "CS_SHOP_BUY",
+        json!({"shop_id": 202, "goods": [{"id": 20100001, "num": 1}]}),
+    )?;
+    let result = bought
+        .iter()
+        .find(|r| r.get("shop_id").is_some())
+        .context("shop buy reply missing")?;
+    assert_eq!(i(result, "result"), 0);
+    let coins = query(
+        env.game.db()?,
+        "SELECT amount FROM qy_wallet WHERE role=?1 AND type=1",
+        [role],
+    )?;
+    assert_eq!(
+        i(&coins[0], "amount"),
+        4000,
+        "buff-shop order must cost CostNum"
+    );
+    let bag = query(
+        env.game.db()?,
+        "SELECT count FROM offline_inventory WHERE role=?1 AND item=21207001",
+        [role],
+    )?;
+    assert_eq!(i(&bag[0], "count"), 1);
+
+    env.game.quest_pump()?;
+    let after = query(
+        env.game.db()?,
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    assert_eq!(
+        i(&after[0], "step"),
+        1100305,
+        "purchase must satisfy type 52"
+    );
+    Ok(())
+}
+#[test]
+fn quest_reward_grants_currency_experience_and_materials() -> Result<()> {
+    let env = TestGame::new()?;
+    let role = env.game.role()?;
+    let (granted, _) = env.game.reward("quest:1:11002", 600002)?;
+    assert!(granted);
+    let coins = query(
+        env.game.db()?,
+        "SELECT amount FROM qy_wallet WHERE role=?1 AND type=1",
+        [role],
+    )?;
+    // 80000 coins/diamonds 100 come from the two Skip checkpoint rewards.
+    assert_eq!(i(&coins[0], "amount"), 120000);
+    let diamonds = query(
+        env.game.db()?,
+        "SELECT amount FROM qy_wallet WHERE role=?1 AND type=3",
+        [role],
+    )?;
+    assert_eq!(i(&diamonds[0], "amount"), 150);
+    let prog = query(
+        env.game.db()?,
+        "SELECT level,exp FROM qy_progression WHERE role=?1",
+        [role],
+    )?;
+    // Skip checkpoint rewards give 1600 exp (level 6, exp 100); this reward adds
+    // 800 exp -> level 8 with 125 remainder.
+    assert_eq!(i(&prog[0], "level"), 8);
+    assert_eq!(i(&prog[0], "exp"), 125);
+    for (item, count) in [(11201003i64, 15i64), (12240001, 15), (11401001, 3)] {
+        let bag = query(
+            env.game.db()?,
+            "SELECT count FROM offline_inventory WHERE role=?1 AND item=?2",
+            params![role, item],
+        )?;
+        assert_eq!(i(&bag[0], "count"), count, "item {item}");
+    }
+    Ok(())
+}
+#[test]
+fn skip_profile_owns_story_character_granted_by_skipped_checkpoint_steps() -> Result<()> {
+    let env = TestGame::new()?;
+    let role = env.game.role()?;
+    let characters = query(
+        env.game.db()?,
+        "SELECT character,level FROM qy_character WHERE role=?1 ORDER BY character",
+        [role],
+    )?;
+    assert!(
+        characters
+            .iter()
+            .any(|r| i(r, "character") == 1006 && i(r, "level") == 1),
+        "story companion 劳伦 must be seeded for a Skip profile"
+    );
+    assert_eq!(characters.len(), 2, "only protagonist and story companion");
+    Ok(())
+}
+
+#[test]
+fn start_battle_acknowledges_the_registered_encounter() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let source = env
+        .game
+        .content
+        .enum_value("EnmMonsterFromType", "EMONSTER_FROM_TASK")?;
+    let kind = env
+        .game
+        .content
+        .enum_value("EBattleType", "ENM_BATTLE_TYPE_INVALID")?
+        + 1;
+    let entered = env.call(
+        "CS_ENTER_BATTLE",
+        json!({"battle_type":kind,"battle_field_id":1000104,"battle_inst_id":11110303,"monster_from_type":source,"battle_play_id":1100202402}),
+    )?;
+    let reply = entered.first().context("enter battle reply missing")?;
+    assert_eq!(i(reply, "ret"), 0);
+    let uid = reply["battle_uid"].as_u64().context("battle uid missing")?;
+    let started = env.call(
+        "CS_START_BATTLE",
+        json!({"battle_uid":uid,"battle_type":kind,"battle_field_id":1000104,"battle_key":0}),
+    )?;
+    assert_eq!(
+        i(
+            started.first().context("start battle reply missing")?,
+            "ret"
+        ),
+        0
+    );
+    let wrong = env.call(
+        "CS_START_BATTLE",
+        json!({"battle_uid":uid+1,"battle_type":kind,"battle_field_id":1000104,"battle_key":0}),
+    )?;
+    assert_ne!(
+        i(wrong.first().context("start battle reply missing")?, "ret"),
+        0
+    );
+    Ok(())
+}
+#[test]
+fn progress_event_trigger_and_memoir_list_are_acknowledged() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let trigger = env.call(
+        "CS_PROGRESS_EVENT_TRIGGER",
+        json!({"event":7,"args":["AQID"]}),
+    )?;
+    let reply = trigger.first().context("progress event reply missing")?;
+    assert_eq!(i(reply, "result"), 0);
+    assert_eq!(i(reply, "event"), 7);
+    assert_eq!(reply["args"], json!([[65, 81, 73, 68]]));
+
+    let memoir = env.call("CS_REQ_AFFINITY_MEMOIR_EVENT_LIST", json!({}))?;
+    let reply = memoir.first().context("memoir reply missing")?;
+    assert_eq!(i(reply, "result"), 0);
+    assert!(rows(reply, "memoir_events").is_empty());
+    Ok(())
+}
+
+#[test]
+fn collection_collect_grants_authored_drop_and_persists_state() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    // Object 101 (block 206001001001, template 20000) drops 770013 x15, which is
+    // currency type 13, and auto-destroys on collection.
+    let uniq_id = 101i64;
+    let block = 206001001001i64;
+    let listed = env.call("CS_COLLECTION_GET_LIST", json!({"block_list": [block]}))?;
+    let list = listed.first().context("collection list reply missing")?;
+    assert_eq!(i(list, "result"), 0);
+    assert!(
+        !rows(list, "item_list")
+            .iter()
+            .any(|r| i(r, "uniq_id") == uniq_id),
+        "untouched default-state collectibles rely on the client's local table state"
+    );
+
+    let wallet_amount = |db: &Connection, kind: i64| -> Result<i64> {
+        Ok(query(
+            db,
+            "SELECT amount FROM qy_wallet WHERE role=?1 AND type=?2",
+            params![role, kind],
+        )?
+        .first()
+        .map_or(0, |r| i(r, "amount")))
+    };
+    let before = wallet_amount(env.game.db()?, 13)?;
+    let operated = env.call(
+        "CS_COLLECTION_OPERATE",
+        json!({"uniq_id": uniq_id, "op": 1}),
+    )?;
+    let reply = operated
+        .iter()
+        .find(|r| r.get("collection_item").is_some())
+        .context("collection operate reply missing")?;
+    assert_eq!(i(reply, "result"), 0);
+    assert_eq!(i(&reply["collection_item"], "uniq_id"), uniq_id);
+    assert_eq!(i(&reply["collection_item"], "status"), 3);
+    assert_eq!(
+        wallet_amount(env.game.db()?, 13)?,
+        before + 15,
+        "collect must grant the authored drop"
+    );
+
+    // Re-collecting is idempotent: no second grant, state already destroyed.
+    let again = env.call(
+        "CS_COLLECTION_OPERATE",
+        json!({"uniq_id": uniq_id, "op": 1}),
+    )?;
+    let again_reply = again
+        .iter()
+        .find(|r| r.get("collection_item").is_some())
+        .context("collection operate reply missing")?;
+    assert_eq!(i(again_reply, "result"), 0);
+    assert_eq!(i(&again_reply["collection_item"], "status"), 3);
+    assert_eq!(wallet_amount(env.game.db()?, 13)?, before + 15);
+    let persisted_list = env.call("CS_COLLECTION_GET_LIST", json!({"block_list": [block]}))?;
+    let persisted_items = rows(
+        persisted_list
+            .iter()
+            .find(|r| r.get("item_list").is_some())
+            .context("persisted collection list reply missing")?,
+        "item_list",
+    );
+    assert!(
+        persisted_items
+            .iter()
+            .any(|r| i(r, "uniq_id") == uniq_id && i(r, "status") == 3),
+        "collected override must be returned by subsequent list syncs"
+    );
+    Ok(())
+}
+
+#[test]
+fn functional_npc_positions_serve_map_and_id_queries_in_fixed_point() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let object = env
+        .game
+        .content
+        .row("npc", "p_functionalnpctable", 1101)
+        .context("NPC 1101 missing")?;
+    let map_id = i(object, "MapID");
+    let id = i(object, "ID");
+    assert_eq!(id, 1101);
+
+    let by_id = env.reply(
+        "CS_NPC_POS_BY_ID_REQ",
+        json!({"npc_ids": [id, 999999999i64]}),
+        "SC_NPC_POS_BY_ID_RES",
+    )?;
+    assert_eq!(i(&by_id, "result"), 0);
+    let npcs = rows(&by_id, "npcs");
+    assert_eq!(npcs.len(), 1);
+    assert_eq!(i(&npcs[0], "id"), id);
+    assert_eq!(i(&npcs[0]["pos"], "x"), -1842366);
+    assert_eq!(i(&npcs[0]["pos"], "y"), 3688963);
+    assert_eq!(i(&npcs[0]["pos"], "z"), 211703);
+    assert_eq!(i(&npcs[0]["rot"], "x"), 0);
+    assert_eq!(i(&npcs[0]["rot"], "y"), 4500);
+    assert_eq!(i(&npcs[0]["rot"], "z"), 0);
+
+    let expected_map_ids: HashSet<i64> = env
+        .game
+        .content
+        .table("npc", "p_functionalnpctable")
+        .iter()
+        .filter(|r| i(r, "MapID") == map_id)
+        .map(|r| i(r, "ID"))
+        .collect();
+    assert!(expected_map_ids.len() > 1);
+    let by_map = env.reply(
+        "CS_NPC_POS_REQ",
+        json!({"map_ids": [map_id]}),
+        "SC_NPC_POS_RES",
+    )?;
+    assert_eq!(i(&by_map, "result"), 0);
+    let map_npcs = rows(&by_map, "npcs");
+    assert_eq!(map_npcs.len(), expected_map_ids.len());
+    assert!(
+        map_npcs
+            .iter()
+            .all(|n| expected_map_ids.contains(&i(n, "id")))
+    );
+
+    let too_many = env.reply(
+        "CS_NPC_POS_BY_ID_REQ",
+        json!({"npc_ids": vec![1i64; 201]}),
+        "SC_NPC_POS_BY_ID_RES",
+    )?;
+    assert_ne!(i(&too_many, "result"), 0);
+    assert!(rows(&too_many, "npcs").is_empty());
+
+    let unknown = env.reply(
+        "CS_NPC_POS_BY_ID_REQ",
+        json!({"npc_ids": [999999999i64]}),
+        "SC_NPC_POS_BY_ID_RES",
+    )?;
+    assert_eq!(i(&unknown, "result"), 0);
+    assert!(rows(&unknown, "npcs").is_empty());
+    Ok(())
+}
+
+#[test]
+fn affinity_memoir_events_photo_cover_and_assistant_persist() -> Result<()> {
+    fn char_uid_for(game: &Game, role: i64, character: i64) -> Result<i64> {
+        game.db()?.execute(
+            "INSERT OR IGNORE INTO qy_character(role,character,level) VALUES(?1,?2,1)",
+            params![role, character],
+        )?;
+        Ok(game.db()?.query_row(
+            "SELECT instance FROM qy_character WHERE role=?1 AND character=?2",
+            params![role, character],
+            |r| r.get(0),
+        )?)
+    }
+    fn memoir_list(env: &mut TestGame) -> Result<Vec<Value>> {
+        let reply = env.reply(
+            "CS_REQ_AFFINITY_MEMOIR_EVENT_LIST",
+            json!({}),
+            "SC_RES_AFFINITY_MEMOIR_EVENT_LIST",
+        )?;
+        assert_eq!(i(&reply, "result"), 0);
+        Ok(rows(&reply, "memoir_events").to_vec())
+    }
+    fn info_of(env: &mut TestGame, uid: i64) -> Result<Value> {
+        let replies = env.call("CS_REQ_AFFINITY_INFO", json!({}))?;
+        let reply = replies
+            .iter()
+            .find(|r| r.get("affinity_list").is_some())
+            .context("affinity info reply missing")?;
+        assert_eq!(i(reply, "result"), 0);
+        rows(reply, "affinity_list")
+            .iter()
+            .find(|a| i(a, "char_uid") == uid)
+            .cloned()
+            .context("owned affinity entry missing")
+    }
+
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    let uid = char_uid_for(&env.game, role, 1004)?;
+    let uid2 = char_uid_for(&env.game, role, 1003)?;
+    let uid3 = char_uid_for(&env.game, role, 1501)?;
+    assert!(memoir_list(&mut env)?.is_empty());
+
+    // SetAsAssistant (event_type 15) assigns position, records a memoir card and grants rule affinity.
+    let assign = env.reply(
+        "CS_REQ_AFFINITY_ASSISTANT",
+        json!({"char_uid": uid, "assistant_pos": 1}),
+        "SC_RES_AFFINITY_ASSISTANT",
+    )?;
+    assert_eq!(i(&assign, "result"), 0);
+    assert!(
+        rows(&assign, "affinity_list")
+            .iter()
+            .any(|a| i(a, "char_uid") == uid && i(a, "assistant_pos") == 1)
+    );
+    let list1 = memoir_list(&mut env)?;
+    assert_eq!(list1.len(), 1);
+    assert_eq!(i(&list1[0], "event_type"), 15);
+    assert_eq!(i(&list1[0], "param"), 0);
+    assert_eq!(i(&list1[0], "char_uid"), uid);
+    assert_eq!(list1[0]["is_read"], json!(false));
+    assert_eq!(list1[0]["is_favorite"], json!(false));
+    let record_id = i(&list1[0], "id");
+
+    // Assigning another character to the same slot displaces the first one.
+    let second = env.reply(
+        "CS_REQ_AFFINITY_ASSISTANT",
+        json!({"char_uid": uid2, "assistant_pos": 1}),
+        "SC_RES_AFFINITY_ASSISTANT",
+    )?;
+    assert_eq!(i(&second, "result"), 0);
+    assert!(
+        rows(&second, "affinity_list")
+            .iter()
+            .any(|a| i(a, "char_uid") == uid && i(a, "assistant_pos") == 0)
+    );
+    assert!(
+        rows(&second, "affinity_list")
+            .iter()
+            .any(|a| i(a, "char_uid") == uid2 && i(a, "assistant_pos") == 1)
+    );
+    assert_eq!(i(&info_of(&mut env, uid)?, "assistant_pos"), 0);
+    assert_eq!(i(&info_of(&mut env, uid2)?, "assistant_pos"), 1);
+
+    // Invalid position rejected with native INVALID_ASSISTANT_POS code.
+    let bad_pos = env.reply(
+        "CS_REQ_AFFINITY_ASSISTANT",
+        json!({"char_uid": uid, "assistant_pos": 99999}),
+        "SC_RES_AFFINITY_ASSISTANT",
+    )?;
+    assert_eq!(
+        i(&bad_pos, "result"),
+        i64::from(
+            env.game
+                .catalog()
+                .code("ENM_TEXT_AFFINITY_INVALID_ASSISTANT_POS")?
+        )
+    );
+
+    // Read memoir events returns full read_ids for the character and is idempotent.
+    let read = env.reply(
+        "CS_REQ_AFFINITY_READ_MEMOIR_EVENT",
+        json!({"char_uid": uid, "ids": [record_id]}),
+        "SC_RES_AFFINITY_READ_MEMOIR_EVENT",
+    )?;
+    assert_eq!(i(&read, "result"), 0);
+    assert_eq!(numbers(&read, "read_ids"), vec![record_id]);
+    let reread = env.reply(
+        "CS_REQ_AFFINITY_READ_MEMOIR_EVENT",
+        json!({"char_uid": uid, "ids": [record_id]}),
+        "SC_RES_AFFINITY_READ_MEMOIR_EVENT",
+    )?;
+    assert_eq!(i(&reread, "result"), 0);
+    assert_eq!(numbers(&reread, "read_ids"), vec![record_id]);
+
+    let bad_read = env.reply(
+        "CS_REQ_AFFINITY_READ_MEMOIR_EVENT",
+        json!({"char_uid": uid, "ids": [record_id + 999]}),
+        "SC_RES_AFFINITY_READ_MEMOIR_EVENT",
+    )?;
+    assert_ne!(i(&bad_read, "result"), 0);
+
+    let fav = env.reply(
+        "CS_REQ_AFFINITY_MEMOIR_FAVORITE",
+        json!({"char_uid": uid, "id": record_id, "is_favorite": true}),
+        "SC_RES_AFFINITY_MEMOIR_FAVORITE",
+    )?;
+    assert_eq!(i(&fav, "result"), 0);
+    assert_eq!(fav["is_favorite"], json!(true));
+    let after_fav = memoir_list(&mut env)?;
+    assert!(after_fav.iter().any(|e| i(e, "id") == record_id
+        && e["is_favorite"] == json!(true)
+        && e["is_read"] == json!(true)));
+
+    let fav_missing = env.reply(
+        "CS_REQ_AFFINITY_MEMOIR_FAVORITE",
+        json!({"char_uid": uid, "id": record_id + 999, "is_favorite": false}),
+        "SC_RES_AFFINITY_MEMOIR_FAVORITE",
+    )?;
+    assert_ne!(i(&fav_missing, "result"), 0);
+
+    // Re-triggering plain-title param=0 event 15 deduplicates the memoir card.
+    env.reply(
+        "CS_REQ_AFFINITY_ASSISTANT",
+        json!({"char_uid": uid, "assistant_pos": 2}),
+        "SC_RES_AFFINITY_ASSISTANT",
+    )?;
+    assert_eq!(
+        memoir_list(&mut env)?
+            .iter()
+            .filter(|e| i(e, "event_type") == 15 && i(e, "char_uid") == uid)
+            .count(),
+        1
+    );
+
+    // Parameterized stage-up (21) accepts authored stage 2, rejects unknown param 99.
+    env.call(
+        "CS_REQ_AFFINITY_EVENT",
+        json!({"event_type": 21, "char_uid": uid, "count": 1, "param": 2}),
+    )?;
+    env.call(
+        "CS_REQ_AFFINITY_EVENT",
+        json!({"event_type": 21, "char_uid": uid, "count": 1, "param": 2}),
+    )?;
+    env.call(
+        "CS_REQ_AFFINITY_EVENT",
+        json!({"event_type": 21, "char_uid": uid, "count": 1, "param": 99}),
+    )?;
+    let after_stage = memoir_list(&mut env)?;
+    assert_eq!(
+        after_stage
+            .iter()
+            .filter(|e| i(e, "event_type") == 21 && i(e, "param") == 2)
+            .count(),
+        1
+    );
+    assert!(
+        !after_stage
+            .iter()
+            .any(|e| i(e, "event_type") == 21 && i(e, "param") == 99)
+    );
+
+    // CompanionMilestone (23) only records RecordArgs params (100/300/500), not 50.
+    env.call(
+        "CS_REQ_AFFINITY_EVENT",
+        json!({"event_type": 23, "char_uid": uid, "count": 1, "param": 50}),
+    )?;
+    env.call(
+        "CS_REQ_AFFINITY_EVENT",
+        json!({"event_type": 23, "char_uid": uid, "count": 1, "param": 100}),
+    )?;
+    assert!(
+        memoir_list(&mut env)?
+            .iter()
+            .any(|e| i(e, "event_type") == 23 && i(e, "param") == 100)
+    );
+    assert!(
+        !memoir_list(&mut env)?
+            .iter()
+            .any(|e| i(e, "event_type") == 23 && i(e, "param") == 50)
+    );
+
+    // Souvenir (25) defaults param to RecordArgs 100403, records memoir and unlocks photo 100403.
+    env.call(
+        "CS_REQ_AFFINITY_EVENT",
+        json!({"event_type": 25, "char_uid": uid, "count": 1, "param": 0}),
+    )?;
+    assert!(
+        memoir_list(&mut env)?
+            .iter()
+            .any(|e| i(e, "event_type") == 25 && i(e, "param") == 100403)
+    );
+    let info1 = info_of(&mut env, uid)?;
+    assert_eq!(i(&info1, "assistant_pos"), 2);
+    assert!(numbers(&info1, "unlocked_memoir_photos").contains(&100403));
+
+    // Photo read requires unlocked photos; cover photo accepts unlocked and 0.
+    let pr_ok = env.reply(
+        "CS_REQ_AFFINITY_READ_MEMOIR_PHOTO",
+        json!({"char_uid": uid, "memoir_photo_ids": [100403]}),
+        "SC_RES_AFFINITY_READ_MEMOIR_PHOTO",
+    )?;
+    assert_eq!(i(&pr_ok, "result"), 0);
+    assert_eq!(numbers(&pr_ok, "read_memoir_photos"), vec![100403]);
+    let pr_locked = env.reply(
+        "CS_REQ_AFFINITY_READ_MEMOIR_PHOTO",
+        json!({"char_uid": uid, "memoir_photo_ids": [100401]}),
+        "SC_RES_AFFINITY_READ_MEMOIR_PHOTO",
+    )?;
+    assert_ne!(i(&pr_locked, "result"), 0);
+
+    let cov = env.reply(
+        "CS_REQ_AFFINITY_SET_COVER_PHOTO",
+        json!({"char_uid": uid, "memoir_photo_id": 100403}),
+        "SC_RES_AFFINITY_SET_COVER_PHOTO",
+    )?;
+    assert_eq!(i(&cov, "result"), 0);
+    assert_eq!(i(&info_of(&mut env, uid)?, "cover_photo_id"), 100403);
+    let cov_clear = env.reply(
+        "CS_REQ_AFFINITY_SET_COVER_PHOTO",
+        json!({"char_uid": uid, "memoir_photo_id": 0}),
+        "SC_RES_AFFINITY_SET_COVER_PHOTO",
+    )?;
+    assert_eq!(i(&cov_clear, "result"), 0);
+    assert_eq!(i(&info_of(&mut env, uid)?, "cover_photo_id"), 0);
+
+    // Event rule rate limits: Event 5 (Chat, IsRecord=0, daily limited) caps repeated reports.
+    let chat_rule = env
+        .game
+        .content
+        .table("affinity", "p_affinityevent")
+        .iter()
+        .find(|r| i(r, "Event") == 5)
+        .cloned()
+        .context("Event 5 rule missing")?;
+    assert!(!flag(&chat_rule, "IsRecord"));
+    let limit_value = i(&chat_rule, "LimitValue");
+    assert!(limit_value > 0);
+    let first_event = env.reply(
+        "CS_REQ_AFFINITY_EVENT",
+        json!({"event_type": 5, "char_uid": uid3, "count": 100, "param": 0}),
+        "SC_RES_AFFINITY_EVENT",
+    )?;
+    assert_eq!(i(&first_event, "result"), 0);
+    let after_first = info_of(&mut env, uid3)?;
+    assert!(i(&after_first, "exp") > 0 || i(&after_first, "level") > 1);
+    env.reply(
+        "CS_REQ_AFFINITY_EVENT",
+        json!({"event_type": 5, "char_uid": uid3, "count": 100, "param": 0}),
+        "SC_RES_AFFINITY_EVENT",
+    )?;
+    let after_second = info_of(&mut env, uid3)?;
+    assert_eq!(after_second["level"], after_first["level"]);
+    assert_eq!(after_second["exp"], after_first["exp"]);
+
+    // IntArgs filter: Event 19 only accepts dungeon params 202015/202025.
+    let before_int = info_of(&mut env, uid3)?;
+    env.call(
+        "CS_REQ_AFFINITY_EVENT",
+        json!({"event_type": 19, "char_uid": uid3, "count": 1, "param": 999}),
+    )?;
+    let after_bad_int = info_of(&mut env, uid3)?;
+    assert_eq!(before_int["level"], after_bad_int["level"]);
+    assert_eq!(before_int["exp"], after_bad_int["exp"]);
+    let ok_int = env.reply(
+        "CS_REQ_AFFINITY_EVENT",
+        json!({"event_type": 19, "char_uid": uid3, "count": 1, "param": 202015}),
+        "SC_RES_AFFINITY_EVENT",
+    )?;
+    assert_eq!(i(&ok_int, "result"), 0);
+    let after_good_int = info_of(&mut env, uid3)?;
+    assert!(
+        i(&after_good_int, "exp") > i(&after_bad_int, "exp")
+            || i(&after_good_int, "level") > i(&after_bad_int, "level")
+    );
+
+    // Team event (Target=2) with char_uid=0 applies across owned affinity characters without error.
+    let team_reply = env.reply(
+        "CS_REQ_AFFINITY_EVENT",
+        json!({"event_type": 19, "char_uid": 0, "count": 1, "param": 202015}),
+        "SC_RES_AFFINITY_EVENT",
+    )?;
+    assert_eq!(i(&team_reply, "result"), 0);
+    Ok(())
+}
+
+#[test]
+fn drop_less_container_collect_is_rejected_without_consuming_it() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let uniq_id = 100005i64;
+    let block = 100001002003i64;
+    let operated = env.call(
+        "CS_COLLECTION_OPERATE",
+        json!({"uniq_id": uniq_id, "op": 1}),
+    )?;
+    let reply = operated
+        .iter()
+        .find(|r| r.get("collection_item").is_some())
+        .context("collection operate reply missing")?;
+    assert_eq!(
+        i(reply, "result"),
+        i64::from(
+            env.game
+                .catalog()
+                .code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?
+        )
+    );
+    assert_eq!(i(&reply["collection_item"], "status"), 1);
+    let relisted = env.call("CS_COLLECTION_GET_LIST", json!({"block_list": [block]}))?;
+    let list2 = relisted.first().context("collection list reply missing")?;
+    assert!(
+        !rows(list2, "item_list")
+            .iter()
+            .any(|r| i(r, "uniq_id") == uniq_id),
+        "unconsumed container has no persisted override and keeps its local default status 1"
+    );
+    let stored: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM qy_collection WHERE role=?1 AND uniq_id=?2",
+        params![env.game.role()?, uniq_id],
+        |r| r.get(0),
+    )?;
+    assert_eq!(
+        stored, 0,
+        "rejected container must not be persisted as consumed"
+    );
+    Ok(())
+}
+
+#[test]
+fn city_wide_collection_list_only_sends_overrides_in_compact_envelopes() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let mut world100_blocks: Vec<i64> = env
+        .game
+        .content
+        .table("catalog", "p_mapdatatable")
+        .iter()
+        .filter(|r| i(r, "WorldID") == 100)
+        .map(|r| i(r, "ID"))
+        .collect();
+    world100_blocks.sort_unstable();
+    world100_blocks.dedup();
+    assert!(world100_blocks.contains(&100001001001));
+
+    let request = env.game.catalog().reply(
+        "CS_COLLECTION_GET_LIST",
+        &json!({"block_list": world100_blocks, "skip_dynamic": false}),
+    )?;
+    let replies = env.game.process(request, 123456789, 31214)?;
+    let expected_id = env.game.catalog().ids["SC_COLLECTION_GET_LIST"];
+    let reply = replies
+        .iter()
+        .find(|e| e.command().ok() == Some(expected_id))
+        .context("SC_COLLECTION_GET_LIST reply missing")?;
+    let decoded = env
+        .game
+        .catalog()
+        .decode(env.game.catalog().command_type(expected_id)?, &reply.body)?;
+    assert_eq!(i(&decoded, "result"), 0);
+    assert!(
+        rows(&decoded, "item_list").is_empty(),
+        "a fresh profile has no persisted collection overrides"
+    );
+    assert!(
+        reply.encode()?.len() < 1024,
+        "city-wide initial collection sync must stay small enough for client OnRecvMsg"
+    );
+
+    // Persist one override in a world-100 block and verify only that item returns.
+    let object = env
+        .game
+        .content
+        .table("collection", "p_worldcollectobjtable")
+        .iter()
+        .find(|o| i(o, "BlockID") == 100001001001)
+        .context("no authored collectible in main city block")?;
+    let uniq_id = i(object, "ID");
+    env.call(
+        "CS_COLLECTION_OPERATE",
+        json!({"uniq_id": uniq_id, "op": 1}),
+    )?;
+    let request = env.game.catalog().reply(
+        "CS_COLLECTION_GET_LIST",
+        &json!({"block_list": [100001001001i64]}),
+    )?;
+    let replies = env.game.process(request, 123456789, 31214)?;
+    let reply = replies
+        .iter()
+        .find(|e| e.command().ok() == Some(expected_id))
+        .context("SC_COLLECTION_GET_LIST reply missing")?;
+    let decoded = env
+        .game
+        .catalog()
+        .decode(env.game.catalog().command_type(expected_id)?, &reply.body)?;
+    let items = rows(&decoded, "item_list");
+    assert!(items.iter().any(|item| i(item, "uniq_id") == uniq_id));
+    assert!(
+        reply.encode()?.len() < 4096,
+        "override-only collection sync stays compact even in a populated city block"
+    );
+    Ok(())
+}
+
+#[test]
+fn activity_list_res_encodes_task_submessages_required_by_client_lua() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let request = env
+        .game
+        .catalog()
+        .reply("CS_ACTIVITY_LIST_REQ", &json!({}))?;
+    let replies = env.game.process(request, 123456789, 31214)?;
+    let expected_id = env.game.catalog().ids["SC_ACTIVITY_LIST_RES"];
+    let reply = replies
+        .iter()
+        .find(|e| e.command().ok() == Some(expected_id))
+        .context("SC_ACTIVITY_LIST_RES reply missing")?;
+    let decoded = env
+        .game
+        .catalog()
+        .decode(env.game.catalog().command_type(expected_id)?, &reply.body)?;
+    assert_eq!(i(&decoded, "result"), 0);
+    let infos = decoded["activity_list"]["activity_infos"]
+        .as_array()
+        .context("activity_infos array missing")?;
+    assert!(!infos.is_empty(), "offered activities must be listed");
+    for info in infos {
+        for field in ["recommend_task", "early_required_task"] {
+            assert!(
+                info[field].is_object(),
+                "ActivityInfo {field} must be present on the wire so Lua pb.decode yields a table, not nil"
+            );
+        }
+    }
     Ok(())
 }

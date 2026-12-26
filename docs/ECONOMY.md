@@ -148,9 +148,12 @@ as evidence that a story sequence works.
   are synchronized. Unknown upgrade/enchantment states remain gated.
 - Character level-up validates the four actual experience materials, rarity
   costs, coins, break cap, and world cap. Exact costs are spent atomically.
-  Requests that overshoot the current cap are rejected without spending;
-  unobserved server-side recycling rules are not guessed. Breakthrough uses
-  the declared material, currency, and world requirements.
+  Reaching the level cap with leftover EXP (produced by client auto-place's
+  rounded-up book counts) stores `exp = 0` and recycles overflow EXP into
+  EXP materials returned in `recycle_items`, matching the client's authored
+  `recycle_items` rules (`spill > lowest book EXP`: highest tiers by `floor`,
+  lowest tier by `ceil`). Breakthrough uses the declared material, currency,
+  and world requirements.
 - Ordinary gems are validated through normal team updates. Each gem must be
   owned and occur once per team. Slot bounds, element conditions, and the
   cumulative 1/2/4 slot costs follow client configuration; the world budget

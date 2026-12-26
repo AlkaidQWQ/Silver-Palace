@@ -265,6 +265,17 @@ impl Accounts {
                     |r| r.get(0),
                 )?;
                 ensure!(present, "Profile player row is missing");
+                // Additive migrations for tables introduced after profile schema v12.
+                let tx = db.transaction()?;
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS qy_collection (role INTEGER NOT NULL REFERENCES qy_player(id), uniq_id INTEGER NOT NULL CHECK(uniq_id BETWEEN 1 AND 4294967295), status INTEGER NOT NULL CHECK(status IN (0,1,2,3)), PRIMARY KEY(role,uniq_id));
+CREATE TABLE IF NOT EXISTS qy_affinity_memoir (role INTEGER NOT NULL REFERENCES qy_player(id), char_uid INTEGER NOT NULL REFERENCES qy_character(instance), id INTEGER NOT NULL CHECK(id BETWEEN 1 AND 4294967295), event_type INTEGER NOT NULL CHECK(event_type BETWEEN 1 AND 4294967295), param INTEGER NOT NULL CHECK(param BETWEEN 0 AND 4294967295), create_ts INTEGER NOT NULL CHECK(create_ts BETWEEN 0 AND 4294967295), companion_days INTEGER NOT NULL CHECK(companion_days BETWEEN 0 AND 4294967295), is_favorite INTEGER NOT NULL DEFAULT 0 CHECK(is_favorite IN (0,1)), is_read INTEGER NOT NULL DEFAULT 0 CHECK(is_read IN (0,1)), PRIMARY KEY(role,char_uid,id));
+CREATE UNIQUE INDEX IF NOT EXISTS qy_affinity_memoir_once ON qy_affinity_memoir(role,char_uid,event_type,param);
+CREATE TABLE IF NOT EXISTS qy_affinity_event_limit (role INTEGER NOT NULL REFERENCES qy_player(id), char_uid INTEGER NOT NULL REFERENCES qy_character(instance), event_type INTEGER NOT NULL, period TEXT NOT NULL, used INTEGER NOT NULL CHECK(used>=0), PRIMARY KEY(role,char_uid,event_type,period));
+CREATE TABLE IF NOT EXISTS qy_affinity_event_day (role INTEGER NOT NULL REFERENCES qy_player(id), day TEXT NOT NULL CHECK(length(day)=10), exp INTEGER NOT NULL CHECK(exp>=0), PRIMARY KEY(role,day));",
+                )?;
+                self.seeds.migrate_v12(&tx, account)?;
+                tx.commit()?;
                 return Ok(());
             }
         }
