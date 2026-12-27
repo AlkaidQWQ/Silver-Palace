@@ -169,6 +169,8 @@ impl Game {
                     {
                         out.extend(self.collection_unlock_battle(identity.instance)?);
                         out.extend(self.collection_unlock_battle(identity.field)?);
+                        // A cleared world battle reports its affinity event.
+                        self.affinity_run_team_event(2, &mut out)?;
                     }
                 }
                 out.push(self.r("SC_LEAVE_BATTLE",json!({"ret":if valid{0}else{self.invalid()?},"battle_uid":uid,"battle_type":identity.kind,"battle_field_id":identity.field,"battle_result":result}))?);

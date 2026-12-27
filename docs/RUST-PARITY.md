@@ -71,9 +71,11 @@ checks that were actually executed.
   Memoir recording covers
   `IsRecord` `p_affinityevent` types with `c_affinityevent` config (15, 17, 20-27),
   deduplicated per `(char_uid, event_type, param)` as a documented local
-  idempotency policy. Event triggers for `PoiTaskFinished`/`WorldBattle`/
-  `OpenChest`/`LetterReceived` and non-Souvenir photo unlocks are not yet wired
-  into those gameplay subsystems.
+  idempotency policy. The gameplay subsystems report their own events: a
+  collected object reports `Collect`/`OpenChest` and a cleared world battle
+  reports `WorldBattle`. The `PoiTaskFinished` and `LetterReceived` events
+  stay unwired because their per-character target is not recoverable from the
+  current tables.
 - Story temporary teams remain limited to the two prologue sources
   (100010135/team 13 and 100010146/team 12). Other authored world sources such
   as 1100216/team 16 (task 11002 steps 11002024-11002025, protagonist + 劳伦)

@@ -1108,6 +1108,35 @@ fn progress_event_trigger_and_memoir_list_are_acknowledged() -> Result<()> {
 }
 
 #[test]
+fn collected_object_reports_its_affinity_event() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "INSERT OR IGNORE INTO qy_character(role,character,level) VALUES(?1,1004,1)",
+        params![role],
+    )?;
+    env.call("CS_REQ_AFFINITY_INFO", json!({}))?;
+    // The placement 101 is a normal collectible, 103057 is a chest.
+    for (uniq_id, event) in [(101i64, 3i64), (103057i64, 4i64)] {
+        env.call(
+            "CS_COLLECTION_OPERATE",
+            json!({"uniq_id": uniq_id, "op": 1}),
+        )?;
+        // The team event counts for every owned affinity character.
+        let reported: i64 = env.game.db()?.query_row(
+            "SELECT COUNT(*) FROM qy_affinity_event_limit WHERE role=?1 AND event_type=?2 AND used>0",
+            params![role, event],
+            |r| r.get(0),
+        )?;
+        assert!(
+            reported > 0,
+            "the affinity event of the collectible is reported"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn collection_collect_grants_authored_drop_and_persists_state() -> Result<()> {
     let mut env = TestGame::new()?;
     let role = env.game.role()?;

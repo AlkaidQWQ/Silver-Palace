@@ -593,6 +593,22 @@ impl Game {
         }
         Ok(any_applied)
     }
+    // A gameplay subsystem reports its own affinity event, for example a
+    // collected object or a cleared world battle.
+    pub(super) fn affinity_run_team_event(
+        &self,
+        event_type: i64,
+        out: &mut Vec<Envelope>,
+    ) -> Result<()> {
+        let Some(rule) = self.affinity_event_rule(event_type) else {
+            return Ok(());
+        };
+        let Some(targets) = self.affinity_event_targets(rule, 0)? else {
+            return Ok(());
+        };
+        self.affinity_run_event_rule(rule, &targets, 1, 0, out)?;
+        Ok(())
+    }
     fn affinity_event_targets(&self, rule: &Value, char_uid: i64) -> Result<Option<Vec<i64>>> {
         if char_uid > 0 {
             self.affinity_character(char_uid)?;

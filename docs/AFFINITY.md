@@ -98,6 +98,21 @@ Four interaction protocols are implemented from the authored affinity tables
 The daily invite reset follows the same local **00:00 UTC** policy as the
 gift allowance. All four mappings stay `runtime_verified: false`.
 
+## Gameplay events
+
+Gameplay subsystems report their own affinity event, because the client only
+sends `CS_REQ_AFFINITY_EVENT` from its dialogue interface:
+
+- a collected world object reports `Collect` (3), or `OpenChest` (4) when the
+  template is a chest (`EnmCollectionType.CHEST` is collection type 1 in the
+  client tables);
+- a cleared world battle reports `WorldBattle` (2).
+
+`PoiTaskFinished` (1) and `LetterReceived` (27) stay unwired: the per
+character target of those events is not recoverable from the current tables,
+and a team event would count them for characters that never took part in the
+quest or letter.
+
 ## Remaining gates
 
 The authored return-gift threshold is **2,000 affinity value**, with a return

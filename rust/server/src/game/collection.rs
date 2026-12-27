@@ -367,6 +367,14 @@ impl Game {
                 match result {
                     Ok(mut changes) => {
                         changes.push(self.collection_operate_reply(uniq_id, finished, 0)?);
+                        // A collected object reports its affinity event: a chest
+                        // is an opened chest, every other object is collected.
+                        let event = if i(config, "CollectionType") == 1 {
+                            4
+                        } else {
+                            3
+                        };
+                        self.affinity_run_team_event(event, &mut changes)?;
                         Ok(changes)
                     }
                     Err(e) if e.downcast_ref::<RuleViolation>().is_some() => {
