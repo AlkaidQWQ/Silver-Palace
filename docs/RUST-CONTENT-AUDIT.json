@@ -175,6 +175,24 @@
       "operation": "activate_quest",
       "runtime_verified": false,
       "type": 54
+    },
+    {
+      "evidence": "The paired legacy actions of task 300301 follow the native case-evidence protocol: the first action grants the evidence and the paired action waits for the client to decrypt it (SC_CASE_NEW_EVIDENCE_NTF and CS_CASE_EVIDENCE_DECRYPTED). The only authored parameter is the legacy evidence 10001 written as '10001.0', which this build's p_caseevidencetable does not contain, so the grant stays pending instead of inventing an unlock.",
+      "operation": "grant_case_evidence",
+      "runtime_verified": false,
+      "type": 9
+    },
+    {
+      "evidence": "The paired legacy action of task 300301 follows the type-9 grant and matches the native CS_CASE_EVIDENCE_DECRYPTED report that flips the stored evidence to decrypted. Completion requires the persisted decrypted flag; the legacy evidence 10001 is absent from this build, so the wait stays pending.",
+      "operation": "wait_case_evidence_decrypted",
+      "runtime_verified": false,
+      "type": 10
+    },
+    {
+      "evidence": "Authored parameters are world identities (100 main city, 212/234/262/277/401/402 parallel or story worlds). The client compares the current world through the c_worlddata BelongWorldID grouping (SM_Common_WorldRegion:GetWorldBelong), so the local wait compares the same normalized world identity instead of the raw map column. 207 of the 219 authored rows are step fail conditions that roll a step back to its authored rollback_step_when_fail; the 33 rows whose second parameter selects an unrecovered mode stay unevaluated.",
+      "operation": "wait_world_context",
+      "runtime_verified": false,
+      "type": 23
     }
   ],
   "item_count": 3485,
@@ -183,50 +201,13 @@
     "reads": 28
   },
   "loadable_map_count": 76,
-  "pending_failure_condition_types": [
-    {
-      "authored_actions": 207,
-      "evidence": {
-        "next_evidence": "An official transition trace showing world context, return position and the optional mode flag.",
-        "reason": "World-context parameters occur in 219 required actions, including world-100 values while running in world 212. Treating them as current-map equality would deadlock the authored chain.",
-        "type": 23
-      },
-      "type": 23
-    }
-  ],
+  "pending_failure_condition_types": [],
   "pending_quest_types": [
-    {
-      "authored_actions": 1,
-      "evidence": {
-        "next_evidence": "Matching legacy case/evidence metadata and a native official response.",
-        "reason": "The sole parameter is legacy evidence 10001.0, absent from the current case-evidence catalog; the operation enum is unrecovered.",
-        "type": 9
-      },
-      "type": 9
-    },
-    {
-      "authored_actions": 1,
-      "evidence": {
-        "next_evidence": "Matching legacy evidence workflow and an official packet trace.",
-        "reason": "Paired legacy evidence action 10001.0 has no current definition or recovered operation semantics.",
-        "type": 10
-      },
-      "type": 10
-    },
-    {
-      "authored_actions": 2,
-      "evidence": {
-        "next_evidence": "An official transition trace showing world context, return position and the optional mode flag.",
-        "reason": "World-context parameters occur in 219 required actions, including world-100 values while running in world 212. Treating them as current-map equality would deadlock the authored chain.",
-        "type": 23
-      },
-      "type": 23
-    },
     {
       "authored_actions": 6,
       "evidence": {
-        "next_evidence": "Official dungeon entry/completion and quest progress responses.",
-        "reason": "The six IDs resolve to repeatable dungeon definitions, but the second parameter does not establish whether the action unlocks, counts or waits for completion.",
+        "next_evidence": "Authored dungeon entry and completion handling with a server-recorded finish count, plus an official packet trace.",
+        "reason": "The six parameters resolve to p_repeatabledungeonstable rows of the WorldLevelBoss group 20700 and the second parameter is 1, but the server has no dungeon entry or completion count, so a completion cannot be observed without trusting an unverified client victory report.",
         "type": 28
       },
       "type": 28
@@ -234,8 +215,8 @@
     {
       "authored_actions": 1,
       "evidence": {
-        "next_evidence": "Official behavior and packet trace for action 4100600100.",
-        "reason": "The only authored form has two zero parameters. No operation meaning can be inferred safely.",
+        "next_evidence": "Authored wanted-poster entry handling with the recorded entry identity, plus an official packet trace for action 4100600100.",
+        "reason": "The only authored row describes entering Hilbert's Hotel, which the client reaches through CS_ENTER_WANTED with a p_wantedposterentrytable entry whose poster uses WantedMode 2, but no wanted-poster entry or completion state exists server-side and the two zero parameters cannot be resolved into a filter.",
         "type": 33
       },
       "type": 33
@@ -243,24 +224,14 @@
     {
       "authored_actions": 1,
       "evidence": {
-        "next_evidence": "Official behavior and packet trace for action 4100800200.",
-        "reason": "The sole zero-valued form before returning to the city does not identify a subsystem or native state field.",
+        "next_evidence": "Authored Abyss entry and settlement handling with a server-recorded result, plus an official packet trace for action 4100800200.",
+        "reason": "The only authored row describes completing one thought experiment, which the client binds to the Abyss system (CS_REQ_ABYSS_FINISH with is_win), but the server has no Abyss entry or settlement state and no authoritative battle result, so a success cannot be recorded.",
         "type": 43
       },
       "type": 43
     }
   ],
-  "pending_unreferenced_action_types": [
-    {
-      "authored_actions": 10,
-      "evidence": {
-        "next_evidence": "An official transition trace showing world context, return position and the optional mode flag.",
-        "reason": "World-context parameters occur in 219 required actions, including world-100 values while running in world 212. Treating them as current-map equality would deadlock the authored chain.",
-        "type": 23
-      },
-      "type": 23
-    }
-  ],
+  "pending_unreferenced_action_types": [],
   "scope": "source-and-content-audit-not-live-gameplay",
   "special_quest_operations": {
     "0": "client-reported action",

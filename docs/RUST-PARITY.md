@@ -37,11 +37,15 @@ checks that were actually executed.
 ## Unavailable or not established
 
 - Quest types absent from configured rules and special lifecycle/travel paths
-  retain pending reasons: types 9, 10, 23, 28, 33 and 43, covering 12
-  required authored actions in this snapshot. A further 207 type-23 rows are
-  step `fail_action` conditions that the pump never executes, and 10 type-23
-  rows are not referenced by any current step; both are reported separately by
-  `--audit-content`. Run `--audit-content` for the current list and counts, or
+  retain pending reasons: types 28, 33 and 43, covering 8 required authored
+  actions in this snapshot. Types 9, 10 and 23 now have validated local rules
+  (`grant_case_evidence`, `wait_case_evidence_decrypted`, `wait_world_context`):
+  the world-context rule compares the current world through the c_worlddata
+  `BelongWorldID` grouping the client uses, and the 207 authored type-23
+  `fail_action` conditions now roll their step back to the authored
+  `rollback_step_when_fail` instead of never executing. The 33 type-23 rows
+  whose second parameter selects an unrecovered mode stay unevaluated. Run
+  `--audit-content` for the current list and counts, or
   read [the captured report](RUST-CONTENT-AUDIT.json). Types 27, 51, 52 and 54
   now have validated local rules (`wait_book_read`, `wait_guide_complete`,
   `wait_shop_purchase`, `activate_quest`); type 52 is backed by the buff-shop
@@ -49,6 +53,11 @@ checks that were actually executed.
   `wait_shop_purchase` in the shop-202 ordering UI; `runtime_verified` stays
   false. Buff-shop food purchases are granted as inventory items because the
   AddBuffEffect satiety side effect is not modelled yet.
+- A step that declares failure conditions is failed by the client report of one
+  of those conditions or by the authored world-context condition, and returns to
+  its rollback step with the rolled-back range losing its recorded progress.
+  The 13 authored failure conditions without a rollback step stay pending
+  instead of inventing a destination.
 - Affinity subsystems `CS_REQ_AFFINITY_COUPLE_ACTION`,
   `CS_REQ_AFFINITY_ACCEPT_DATE_TASK`, `CS_REQ_AFFINITY_INVITE_START` and
   `CS_REQ_AFFINITY_ROLLBACK_TASK` remain unimplemented. Memoir recording covers

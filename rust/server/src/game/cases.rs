@@ -317,6 +317,21 @@ impl Game {
             .iter()
             .any(|r| i(r, "clue_id") == id))
     }
+    // A quest step can wait for the player to decrypt an evidence item. The
+    // flag only becomes true when the client reported
+    // `CS_CASE_EVIDENCE_DECRYPTED` and the server accepted that report.
+    pub(super) fn case_evidence_decrypted(&self, id: i64) -> Result<bool> {
+        let Some(d) = self
+            .content
+            .row("case_mechanics", "p_caseevidencetable", id)
+        else {
+            return Err(RuleViolation("Authored evidence unavailable".into()).into());
+        };
+        let (state, _) = self.case_read(i(d, "CaseID"))?;
+        Ok(rows(&state, "evidence_status")
+            .iter()
+            .any(|r| i(r, "evidence_id") == id && flag(r, "decrypted")))
+    }
     pub(super) fn case_grant_clue(&self, id: i64) -> Result<Vec<Envelope>> {
         let d = self
             .content

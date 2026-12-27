@@ -1557,6 +1557,120 @@ fn affinity_memoir_events_photo_cover_and_assistant_persist() -> Result<()> {
 }
 
 #[test]
+fn world_context_action_completes_when_the_player_reaches_the_authored_world() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    // The authored step waits for world 234 while the story runs in the city.
+    let step = 21120018i64;
+    let action = 2112001800i64;
+    let task = 21120i64;
+    env.game.db()?.execute(
+        "INSERT OR REPLACE INTO offline_quest VALUES(?1,1,?2,?3,1,0)",
+        params![role, task, step],
+    )?;
+    // The city world does not satisfy the authored world context.
+    env.game.quest_pump()?;
+    let pending: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM offline_quest_action WHERE role=?1 AND type=1 AND task=?2 AND action=?3 AND progress>=1",
+        params![role, task, action],
+        |r| r.get(0),
+    )?;
+    assert_eq!(pending, 0, "the world context does not match yet");
+    let current: i64 = env.game.db()?.query_row(
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=?2",
+        params![role, task],
+        |r| r.get(0),
+    )?;
+    assert_eq!(current, step, "the step waits for its world");
+
+    // Entering the authored world completes the action and advances the step.
+    env.game.map = 234001001001;
+    env.game.quest_pump()?;
+    let done: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM offline_quest_action WHERE role=?1 AND type=1 AND task=?2 AND action=?3 AND progress>=1",
+        params![role, task, action],
+        |r| r.get(0),
+    )?;
+    assert_eq!(done, 1, "the world context action completes");
+    let current: i64 = env.game.db()?.query_row(
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=?2",
+        params![role, task],
+        |r| r.get(0),
+    )?;
+    assert_eq!(current, 21120030, "the quest advances past the world wait");
+    Ok(())
+}
+
+#[test]
+fn world_context_failure_condition_rolls_the_step_back_to_its_authored_step() -> Result<()> {
+    let env = TestGame::new()?;
+    let role = env.game.role()?;
+    // Task 91001 runs in the mind palace; its step fails when the player is
+    // back in the main city and returns to the first arrival step.
+    let task = 91001i64;
+    let step = 91001008i64;
+    env.game.db()?.execute(
+        "INSERT OR REPLACE INTO offline_quest VALUES(?1,1,?2,?3,1,0)",
+        params![role, task, step],
+    )?;
+    // Progress of an earlier step is discarded by the rollback.
+    env.game.db()?.execute(
+        "INSERT OR REPLACE INTO offline_quest_action VALUES(?1,1,?2,9100100200,1)",
+        params![role, task],
+    )?;
+    env.game.quest_pump()?;
+    let current: i64 = env.game.db()?.query_row(
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=?2",
+        params![role, task],
+        |r| r.get(0),
+    )?;
+    assert_eq!(
+        current, 91001001,
+        "the failed step returns to its rollback step"
+    );
+    let cleared: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM offline_quest_action WHERE role=?1 AND type=1 AND task=?2 AND action=9100100200",
+        params![role, task],
+        |r| r.get(0),
+    )?;
+    assert_eq!(cleared, 0, "the rolled back range loses its progress");
+    Ok(())
+}
+
+#[test]
+fn client_reported_failure_condition_rolls_the_step_back_to_its_authored_step() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    // The battle-failure condition of task 31017 is reported by the client.
+    let task = 31017i64;
+    let step = 31017035i64;
+    env.game.db()?.execute(
+        "INSERT OR REPLACE INTO offline_quest VALUES(?1,1,?2,?3,1,0)",
+        params![role, task, step],
+    )?;
+    let replies = env.call(
+        "CS_TASK_ACTION_UPDATE",
+        json!({"task_type": 1, "action_id": 3101703550i64, "progress": 1}),
+    )?;
+    assert!(
+        replies
+            .iter()
+            .any(|r| i(r, "result") == 0 && r.get("result").is_some()),
+        "the reported failure is accepted"
+    );
+    let current: i64 = env.game.db()?.query_row(
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=?2",
+        params![role, task],
+        |r| r.get(0),
+    )?;
+    assert_eq!(
+        current, 31017031,
+        "the failed step returns to its rollback step"
+    );
+    Ok(())
+}
+
+#[test]
 fn container_collect_scatters_its_children_instead_of_being_consumed_for_nothing() -> Result<()> {
     let mut env = TestGame::new()?;
     let role = env.game.role()?;
