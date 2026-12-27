@@ -949,9 +949,7 @@ pub fn ensure_backend(paths: &RuntimePaths, config: &LauncherConfig) -> Result<(
         .append(true)
         .open(paths.config_dir.join("server.log"))
         .context("无法创建服务端日志文件 server.log")?;
-    let log_err = log_file
-        .try_clone()
-        .context("无法克隆服务端日志句柄")?;
+    let log_err = log_file.try_clone().context("无法克隆服务端日志句柄")?;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::from(log_file))

@@ -239,6 +239,9 @@ impl Game {
                 "DELETE FROM offline_quest_track WHERE role=?1 AND type=?2 AND task=?3",
                 params![self.role()?, kind, task],
             )?;
+            // `CollectUnlockType` TaskStepFinish releases the collectibles whose
+            // authored UnlockParam references the finished quest step.
+            out.extend(self.collection_unlock_step(i(&state["current_step"], "step_id"))?);
             if i(definition, "reward_id") > 0 {
                 out.extend(
                     self.reward(&format!("quest:{kind}:{task}"), i(definition, "reward_id"))?

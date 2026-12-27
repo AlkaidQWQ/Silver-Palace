@@ -1,6 +1,6 @@
 {
   "client_sha256": "a100d60c3fd46452060778bcb6931c290382a3a83080717ee4e717eebcda0b45",
-  "scope": "Build-matched world collection placement and reward configuration. p_worldcollectobjtable places static collectibles by block, p_collectiontable carries DropID/AutoDestroy per template, and c_worldcollectclientdata carries the initial lock (1002) or can-collect (0) state. Collection rewards resolve through p_droptable_system fixed drops; runtime verification required.",
+  "scope": "Build-matched world collection placement and reward configuration. p_worldcollectobjtable places static collectibles by block, p_collectiontable carries DropID/AutoDestroy per template, and c_worldcollectclientdata carries the initial lock (1002) or can-collect (0) state. Collection rewards resolve through p_droptable_system fixed drops; runtime verification required. p_collectiondroptable maps each container CollectionDropID to GroupID/Weight/CollectionID child templates used for the server-side second scatter. p_lockinstancetable provides the lock tiers the client lock-picking mini-game addresses.",
   "tables": {
     "p_collectiontable": [
       {
@@ -71437,6 +71437,356 @@
       {
         "ID": 801101003,
         "InitialState": 0
+      }
+    ],
+    "p_collectiondroptable": [
+      {
+        "ID": 1,
+        "CollectionDropID": 9002,
+        "GroupID": 1,
+        "CollectionID": 13010,
+        "Weight": 100
+      },
+      {
+        "ID": 2,
+        "CollectionDropID": 9002,
+        "GroupID": 2,
+        "CollectionID": 13020,
+        "Weight": 100
+      },
+      {
+        "ID": 3,
+        "CollectionDropID": 9002,
+        "GroupID": 3,
+        "CollectionID": 13031,
+        "Weight": 100
+      },
+      {
+        "ID": 4,
+        "CollectionDropID": 9002,
+        "GroupID": 3,
+        "CollectionID": 13032,
+        "Weight": 100
+      },
+      {
+        "ID": 5,
+        "CollectionDropID": 9002,
+        "GroupID": 4,
+        "CollectionID": 13041,
+        "Weight": 100
+      },
+      {
+        "ID": 6,
+        "CollectionDropID": 9002,
+        "GroupID": 4,
+        "CollectionID": 13042,
+        "Weight": 100
+      },
+      {
+        "ID": 7,
+        "CollectionDropID": 9001,
+        "GroupID": 1,
+        "CollectionID": 12010,
+        "Weight": 100
+      },
+      {
+        "ID": 8,
+        "CollectionDropID": 9001,
+        "GroupID": 2,
+        "CollectionID": 12020,
+        "Weight": 100
+      },
+      {
+        "ID": 9,
+        "CollectionDropID": 9001,
+        "GroupID": 3,
+        "CollectionID": 12031,
+        "Weight": 80
+      },
+      {
+        "ID": 10,
+        "CollectionDropID": 9001,
+        "GroupID": 3,
+        "CollectionID": 12032,
+        "Weight": 100
+      },
+      {
+        "ID": 11,
+        "CollectionDropID": 9001,
+        "GroupID": 4,
+        "CollectionID": 12041,
+        "Weight": 80
+      },
+      {
+        "ID": 12,
+        "CollectionDropID": 9001,
+        "GroupID": 4,
+        "CollectionID": 12042,
+        "Weight": 100
+      },
+      {
+        "ID": 13,
+        "CollectionDropID": 9000,
+        "GroupID": 1,
+        "CollectionID": 11010,
+        "Weight": 100
+      },
+      {
+        "ID": 14,
+        "CollectionDropID": 9000,
+        "GroupID": 2,
+        "CollectionID": 11020,
+        "Weight": 100
+      },
+      {
+        "ID": 15,
+        "CollectionDropID": 9000,
+        "GroupID": 3,
+        "CollectionID": 11030,
+        "Weight": 100
+      },
+      {
+        "ID": 16,
+        "CollectionDropID": 9000,
+        "GroupID": 4,
+        "CollectionID": 11040,
+        "Weight": 100
+      }
+    ],
+    "p_lockinstancetable": [
+      {
+        "ID": 1,
+        "Difficulty": 1,
+        "IsConsumeLockPin": false,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 20001,
+        "Difficulty": 1,
+        "IsConsumeLockPin": false,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 20002,
+        "Difficulty": 2,
+        "IsConsumeLockPin": false,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 20003,
+        "Difficulty": 3,
+        "IsConsumeLockPin": false,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30001,
+        "Difficulty": 1,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 3000
+      },
+      {
+        "ID": 30002,
+        "Difficulty": 2,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 3000
+      },
+      {
+        "ID": 30003,
+        "Difficulty": 1,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30004,
+        "Difficulty": 2,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30005,
+        "Difficulty": 1,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30006,
+        "Difficulty": 2,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30007,
+        "Difficulty": 1,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30008,
+        "Difficulty": 2,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30009,
+        "Difficulty": 1,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30010,
+        "Difficulty": 2,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30011,
+        "Difficulty": 1,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30012,
+        "Difficulty": 1,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30013,
+        "Difficulty": 3,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30014,
+        "Difficulty": 3,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30015,
+        "Difficulty": 3,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30016,
+        "Difficulty": 3,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30017,
+        "Difficulty": 3,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30018,
+        "Difficulty": 3,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30019,
+        "Difficulty": 3,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 30020,
+        "Difficulty": 3,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 3,
+        "Difficulty": 1,
+        "IsConsumeLockPin": false,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 4,
+        "Difficulty": 1,
+        "IsConsumeLockPin": false,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 5,
+        "Difficulty": 1,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 6,
+        "Difficulty": 1,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 7,
+        "Difficulty": 1,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 8,
+        "Difficulty": 2,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 9,
+        "Difficulty": 2,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 10,
+        "Difficulty": 2,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 11,
+        "Difficulty": 2,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 12,
+        "Difficulty": 3,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 13,
+        "Difficulty": 3,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 14,
+        "Difficulty": 3,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 15,
+        "Difficulty": 4,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 16,
+        "Difficulty": 4,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
+      },
+      {
+        "ID": 17,
+        "Difficulty": 4,
+        "IsConsumeLockPin": true,
+        "LightIntensity": 50
       }
     ]
   }

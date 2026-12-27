@@ -1557,10 +1557,37 @@ fn affinity_memoir_events_photo_cover_and_assistant_persist() -> Result<()> {
 }
 
 #[test]
-fn drop_less_container_collect_is_rejected_without_consuming_it() -> Result<()> {
+fn container_collect_scatters_its_children_instead_of_being_consumed_for_nothing() -> Result<()> {
     let mut env = TestGame::new()?;
+    let role = env.game.role()?;
     let uniq_id = 100005i64;
     let block = 100001002003i64;
+    // The authored container template of this placement.
+    let drop_id = {
+        let object = env
+            .game
+            .content
+            .table("collection", "p_worldcollectobjtable")
+            .iter()
+            .find(|o| i(o, "ID") == uniq_id)
+            .context("no authored container placement")?;
+        let template = env
+            .game
+            .content
+            .row("collection", "p_collectiontable", i(object, "TemplateID"))
+            .context("no authored container template")?;
+        i(template, "CollectionDropID")
+    };
+    let groups: Vec<i64> = env
+        .game
+        .content
+        .table("collection", "p_collectiondroptable")
+        .iter()
+        .filter(|r| i(r, "CollectionDropID") == drop_id)
+        .map(|r| i(r, "GroupID"))
+        .collect();
+    let groups: std::collections::BTreeSet<i64> = groups.into_iter().collect();
+
     let operated = env.call(
         "CS_COLLECTION_OPERATE",
         json!({"uniq_id": uniq_id, "op": 1}),
@@ -1571,30 +1598,55 @@ fn drop_less_container_collect_is_rejected_without_consuming_it() -> Result<()> 
         .context("collection operate reply missing")?;
     assert_eq!(
         i(reply, "result"),
-        i64::from(
-            env.game
-                .catalog()
-                .code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?
-        )
+        0,
+        "an authored container is collectable"
     );
-    assert_eq!(i(&reply["collection_item"], "status"), 1);
-    let relisted = env.call("CS_COLLECTION_GET_LIST", json!({"block_list": [block]}))?;
-    let list2 = relisted.first().context("collection list reply missing")?;
-    assert!(
-        !rows(list2, "item_list")
-            .iter()
-            .any(|r| i(r, "uniq_id") == uniq_id),
-        "unconsumed container has no persisted override and keeps its local default status 1"
+    assert_eq!(i(&reply["collection_item"], "status"), 3);
+
+    // One child per authored drop group is scattered around the container.
+    let ntf = operated
+        .iter()
+        .find(|r| r.get("ntf_list").is_some())
+        .context("collection scatter notification missing")?;
+    let children = rows(ntf, "ntf_list");
+    assert_eq!(
+        children.len(),
+        groups.len(),
+        "every authored drop group contributes one scattered child"
     );
+    let mut ids = std::collections::BTreeSet::new();
+    for child in children {
+        assert!(i(child, "uniq_id") >= 1_000_000_000);
+        assert!(
+            ids.insert(i(child, "uniq_id")),
+            "child identities are unique"
+        );
+    }
+
+    // The container is consumed and the children persist for the next session.
     let stored: i64 = env.game.db()?.query_row(
-        "SELECT COUNT(*) FROM qy_collection WHERE role=?1 AND uniq_id=?2",
-        params![env.game.role()?, uniq_id],
+        "SELECT COUNT(*) FROM qy_collection WHERE role=?1 AND uniq_id=?2 AND status=3",
+        params![role, uniq_id],
         |r| r.get(0),
     )?;
-    assert_eq!(
-        stored, 0,
-        "rejected container must not be persisted as consumed"
-    );
+    assert_eq!(stored, 1, "the container is persisted as consumed");
+    let dynamic: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM qy_collection_dynamic WHERE role=?1",
+        params![role],
+        |r| r.get(0),
+    )?;
+    assert_eq!(dynamic, children.len() as i64);
+
+    let relisted = env.call("CS_COLLECTION_GET_LIST", json!({"block_list": [block]}))?;
+    let list2 = relisted.first().context("collection list reply missing")?;
+    for child in children {
+        assert!(
+            rows(list2, "item_list")
+                .iter()
+                .any(|r| i(r, "uniq_id") == i(child, "uniq_id")),
+            "a scattered child must be restored by the list sync"
+        );
+    }
     Ok(())
 }
 
@@ -1669,6 +1721,188 @@ fn city_wide_collection_list_only_sends_overrides_in_compact_envelopes() -> Resu
         reply.encode()?.len() < 4096,
         "override-only collection sync stays compact even in a populated city block"
     );
+    Ok(())
+}
+
+#[test]
+fn container_scatter_spawns_children_that_grant_the_authored_reward() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    // A container template carries CollectionDropID instead of a DropID; the
+    // authored p_collectiondroptable resolves it to child templates.
+    let (container_template, drop_id) = {
+        let container = env
+            .game
+            .content
+            .table("collection", "p_collectiontable")
+            .iter()
+            .find(|r| i(r, "CollectionDropID") > 0 && flag(r, "AutoDestroy"))
+            .context("no authored container template")?;
+        (i(container, "ID"), i(container, "CollectionDropID"))
+    };
+    let authored: Vec<i64> = env
+        .game
+        .content
+        .table("collection", "p_collectiondroptable")
+        .iter()
+        .filter(|r| i(r, "CollectionDropID") == drop_id)
+        .map(|r| i(r, "CollectionID"))
+        .collect();
+    assert!(!authored.is_empty(), "container drop group is empty");
+    // The container object placed in the world for this template.
+    let (uniq_id, block_id) = {
+        let object = env
+            .game
+            .content
+            .table("collection", "p_worldcollectobjtable")
+            .iter()
+            .find(|o| i(o, "TemplateID") == container_template)
+            .context("no authored container placement")?;
+        (i(object, "ID"), i(object, "BlockID"))
+    };
+
+    let wallet = |db: &Connection, kind: i64| -> Result<i64> {
+        Ok(query(
+            db,
+            "SELECT amount FROM qy_wallet WHERE role=?1 AND type=?2",
+            params![role, kind],
+        )?
+        .first()
+        .map_or(0, |r| i(r, "amount")))
+    };
+    let before = wallet(env.game.db()?, 13)?;
+
+    let operated = env.call(
+        "CS_COLLECTION_OPERATE",
+        json!({"uniq_id": uniq_id, "op": 1}),
+    )?;
+    let reply = operated
+        .iter()
+        .find(|r| r.get("collection_item").is_some())
+        .context("collection operate reply missing")?;
+    assert_eq!(i(reply, "result"), 0);
+    assert_eq!(i(&reply["collection_item"], "status"), 3);
+
+    // The scattered children are announced through SC_COLLECTION_DATA_NTF.
+    let ntf = operated
+        .iter()
+        .find(|r| r.get("ntf_list").is_some())
+        .context("collection scatter notification missing")?;
+    let children = rows(ntf, "ntf_list");
+    assert_eq!(
+        children.len(),
+        authored.len(),
+        "every authored drop group contributes one scattered child"
+    );
+    for child in children {
+        assert!(
+            authored.contains(&i(child, "cfg_id")),
+            "scattered child must come from the authored drop table"
+        );
+        assert!(i(child, "uniq_id") >= 1_000_000_000);
+        assert_eq!(i(child, "from_type"), 2, "children come from a collectible");
+        assert_eq!(i(child, "from_id"), uniq_id);
+        assert_eq!(i(child, "status"), 1);
+    }
+
+    // Collecting a scattered child grants its own authored drop.
+    let (child_id, expected) = {
+        let reward = children
+            .iter()
+            .find(|c| {
+                env.game
+                    .content
+                    .row("collection", "p_collectiontable", i(c, "cfg_id"))
+                    .is_some_and(|t| !numbers(t, "DropID").is_empty())
+            })
+            .context("no scattered child carries a reward")?;
+        let child_id = i(reward, "uniq_id");
+        let expected: i64 = env
+            .game
+            .content
+            .row("collection", "p_collectiontable", i(reward, "cfg_id"))
+            .map(|t| {
+                numbers(t, "DropID")
+                    .into_iter()
+                    .filter_map(|d| env.game.fixed_drop(d).ok())
+                    .flatten()
+                    .filter(|(item, _)| env.game.content.currency(*item) == Some(13))
+                    .map(|(_, count)| count)
+                    .sum()
+            })
+            .unwrap_or(0);
+        (child_id, expected)
+    };
+    let child_operated = env.call(
+        "CS_COLLECTION_OPERATE",
+        json!({"uniq_id": child_id, "op": 1}),
+    )?;
+    let child_reply = child_operated
+        .iter()
+        .find(|r| r.get("collection_item").is_some())
+        .context("child collection reply missing")?;
+    assert_eq!(i(child_reply, "result"), 0);
+    assert_eq!(
+        wallet(env.game.db()?, 13)?,
+        before + expected,
+        "collecting the scattered child must grant its authored drop"
+    );
+
+    // The scattered child survives a reconnect and is returned by the list sync.
+    let relisted = env.call("CS_COLLECTION_GET_LIST", json!({"block_list": [block_id]}))?;
+    let list = relisted.first().context("collection list reply missing")?;
+    assert!(
+        rows(list, "item_list")
+            .iter()
+            .any(|r| i(r, "uniq_id") == child_id),
+        "a scattered child must be restored by the list sync"
+    );
+    Ok(())
+}
+
+#[test]
+fn locked_collectible_unlocks_when_its_authored_condition_is_met() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    // LockPicking is the only unlock type the client implements; the locked
+    // object references a P_LockInstanceTable identity.
+    let (uniq_id, lock) = {
+        let locked = env
+            .game
+            .content
+            .table("collection", "p_worldcollectobjtable")
+            .iter()
+            .find(|o| i(o, "CollectUnlockType") == 3 && !numbers(o, "UnlockParam").is_empty())
+            .context("no authored lock-picking collectible")?;
+        (i(locked, "ID"), numbers(locked, "UnlockParam")[0])
+    };
+    assert_eq!(
+        env.game.collection_status(uniq_id)?,
+        0,
+        "a locked collectible reports ECS_LOCK"
+    );
+
+    let opened = env.call(
+        "CS_LOCK_PICKING_ACTION_REQ",
+        json!({"lock_instance_id": lock, "durability_consume": 0, "is_success": true}),
+    )?;
+    let reply = opened
+        .iter()
+        .find(|r| r.get("result").is_some())
+        .context("lock picking reply missing")?;
+    assert_eq!(i(reply, "result"), 0);
+    assert!(flag(reply, "is_success"), "a solved lock reports success");
+    assert_eq!(
+        env.game.collection_status(uniq_id)?,
+        1,
+        "a successful lock pick releases the collectible"
+    );
+    let stored: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM qy_collection WHERE role=?1 AND uniq_id=?2 AND status=1",
+        params![role, uniq_id],
+        |r| r.get(0),
+    )?;
+    assert_eq!(stored, 1, "the unlock must persist");
     Ok(())
 }
 

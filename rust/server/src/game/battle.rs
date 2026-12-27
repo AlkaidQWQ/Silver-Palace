@@ -147,6 +147,7 @@ impl Game {
                                 .values()
                                 .any(|v| *v == n)
                         });
+                let mut out = Vec::new();
                 if valid {
                     self.battles.encounters.remove(&identity);
                     tracing::info!(
@@ -156,8 +157,22 @@ impl Game {
                         rewards_issued = false,
                         quest_advanced = false
                     );
+                    // `CollectUnlockType` BattleWin releases the collectibles whose
+                    // authored UnlockParam references the cleared battle level.
+                    if result
+                        == i64::from(
+                            self.content.enum_value(
+                                "EBattleResultType",
+                                "ENM_BATTLE_RESULT_TYPE_SUCCESS",
+                            )?,
+                        )
+                    {
+                        out.extend(self.collection_unlock_battle(identity.instance)?);
+                        out.extend(self.collection_unlock_battle(identity.field)?);
+                    }
                 }
-                vec![self.r("SC_LEAVE_BATTLE",json!({"ret":if valid{0}else{self.invalid()?},"battle_uid":uid,"battle_type":identity.kind,"battle_field_id":identity.field,"battle_result":result}))?]
+                out.push(self.r("SC_LEAVE_BATTLE",json!({"ret":if valid{0}else{self.invalid()?},"battle_uid":uid,"battle_type":identity.kind,"battle_field_id":identity.field,"battle_result":result}))?);
+                out
             }
             "CS_GET_BATTLE_DATA_REQ" => {
                 let key = i(r, "battle_key");
