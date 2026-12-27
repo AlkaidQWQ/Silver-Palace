@@ -34,6 +34,49 @@ function Find-LauncherVersionDirectory {
     return $null
 }
 
+function Repair-InstalledContent {
+    param([string]$Install, [string]$Manifest)
+    if (-not (Test-Path -LiteralPath $Manifest -PathType Leaf)) { return $false }
+    $epoch = [DateTimeOffset]::new(1601, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('# Existing installed archives in base/cache/update order; no resource copies.')
+    $lines.Add('# Refreshed against the current install: size, SHA-256 and last-write time per archive.')
+    $dropped = 0
+    $refreshed = 0
+    $kept = 0
+    foreach ($line in [System.IO.File]::ReadAllLines($Manifest)) {
+        if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith('#')) { continue }
+        $fields = $line.Split("`t")
+        if ($fields.Length -lt 3) { continue }
+        $relative = $fields[0]
+        $path = Join-Path $Install ($relative -replace '/', '\')
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            # The launcher removed this patch archive; it must not stay in the
+            # manifest because the bridge validates every row against the disk.
+            $dropped++
+            continue
+        }
+        $info = Get-Item -LiteralPath $path
+        $stamp = ([DateTimeOffset]$info.LastWriteTimeUtc - $epoch).Ticks
+        $recorded = 0
+        if ($fields.Length -ge 4) { [void][int64]::TryParse($fields[3], [ref]$recorded) }
+        if ($recorded -eq $stamp -and $fields[1] -eq [string]$info.Length) {
+            $kept++
+            $lines.Add($line)
+            continue
+        }
+        $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+        $lines.Add($relative + "`t" + $info.Length + "`t" + $hash + "`t" + $stamp)
+        $refreshed++
+    }
+    if ($dropped -eq 0 -and $refreshed -eq 0) { return $false }
+    $temporary = $Manifest + '.new'
+    [System.IO.File]::WriteAllLines($temporary, $lines)
+    Move-Item -LiteralPath $temporary -Destination $Manifest -Force
+    Write-Host ('Installed content refreshed: dropped ' + $dropped + ' removed archives, rehashed ' + $refreshed + ' changed archives, kept ' + $kept + '.')
+    return $true
+}
+
 try {
     $repo = Split-Path -Parent $PSScriptRoot
     $package = Join-Path $repo 'client_bridge\package'
@@ -64,6 +107,10 @@ try {
     if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
         throw 'The selected folder is not the supported Silver Palace installation root.'
     }
+
+    # The bridge refuses to install its hooks when the prepared manifest no
+    # longer matches the install, so refresh the manifest before launching.
+    [void](Repair-InstalledContent -Install $install -Manifest (Join-Path $package 'Qyokala.InstalledContent.tsv'))
 
     if ([string]::IsNullOrWhiteSpace($LauncherDirectory)) {
         $LauncherDirectory = $env:SILVERPALACE_LAUNCHER
