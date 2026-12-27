@@ -1,5 +1,6 @@
 mod administration;
 mod affinity;
+mod affinity_interaction;
 pub mod attributes;
 mod battle;
 pub mod battle_codec;

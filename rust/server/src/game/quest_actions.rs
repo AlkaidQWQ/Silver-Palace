@@ -242,6 +242,9 @@ impl Game {
             // `CollectUnlockType` TaskStepFinish releases the collectibles whose
             // authored UnlockParam references the finished quest step.
             out.extend(self.collection_unlock_step(i(&state["current_step"], "step_id"))?);
+            // A finished affinity date task records its completion, its
+            // memoir event and the reward of the appointment it completes.
+            out.extend(self.affinity_date_task_finished(kind, task)?);
             if i(definition, "reward_id") > 0 {
                 out.extend(
                     self.reward(&format!("quest:{kind}:{task}"), i(definition, "reward_id"))?

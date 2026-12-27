@@ -1251,6 +1251,340 @@ fn functional_npc_positions_serve_map_and_id_queries_in_fixed_point() -> Result<
 }
 
 #[test]
+fn affinity_couple_action_records_the_completion_and_its_memoir_event() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "INSERT OR IGNORE INTO qy_character(role,character,level) VALUES(?1,1004,1)",
+        params![role],
+    )?;
+    let uid: i64 = env.game.db()?.query_row(
+        "SELECT instance FROM qy_character WHERE role=?1 AND character=1004",
+        params![role],
+        |r| r.get(0),
+    )?;
+    env.call("CS_REQ_AFFINITY_INFO", json!({}))?;
+    // The follow action is unlocked for every character at level one.
+    let reply = env.reply(
+        "CS_REQ_AFFINITY_COUPLE_ACTION",
+        json!({"char_uid": uid, "couple_action_id": 100000}),
+        "SC_RES_AFFINITY_COUPLE_ACTION",
+    )?;
+    assert_eq!(i(&reply, "result"), 0);
+    assert_eq!(i(&reply, "char_uid"), uid);
+    assert_eq!(i(&reply, "couple_action_id"), 100000);
+    assert_eq!(
+        i(&reply, "memoir_photo_id"),
+        0,
+        "the follow action has no authored photo"
+    );
+    let info = env.call("CS_REQ_AFFINITY_INFO", json!({}))?;
+    let entry = rows(
+        &info
+            .iter()
+            .find(|r| r.get("affinity_list").is_some())
+            .context("affinity info reply missing")?
+            .clone(),
+        "affinity_list",
+    )
+    .iter()
+    .find(|a| i(a, "char_uid") == uid)
+    .cloned()
+    .context("owned affinity entry missing")?;
+    assert!(
+        numbers(&entry["red_point_info"], "completed_couple_action_ids").contains(&100000),
+        "the completed couple action is recorded"
+    );
+    let memoirs = env.reply(
+        "CS_REQ_AFFINITY_MEMOIR_EVENT_LIST",
+        json!({}),
+        "SC_RES_AFFINITY_MEMOIR_EVENT_LIST",
+    )?;
+    let events = rows(&memoirs, "memoir_events");
+    assert!(
+        events
+            .iter()
+            .any(|e| i(e, "event_type") == 17 && i(e, "char_uid") == uid),
+        "the couple action records its memoir event"
+    );
+    // A repeated couple action does not repeat the daily memoir record.
+    let repeated = env.reply(
+        "CS_REQ_AFFINITY_COUPLE_ACTION",
+        json!({"char_uid": uid, "couple_action_id": 100000}),
+        "SC_RES_AFFINITY_COUPLE_ACTION",
+    )?;
+    assert_eq!(i(&repeated, "result"), 0);
+    let memoirs = env.reply(
+        "CS_REQ_AFFINITY_MEMOIR_EVENT_LIST",
+        json!({}),
+        "SC_RES_AFFINITY_MEMOIR_EVENT_LIST",
+    )?;
+    assert_eq!(
+        rows(&memoirs, "memoir_events")
+            .iter()
+            .filter(|e| i(e, "event_type") == 17)
+            .count(),
+        1,
+        "the daily couple action record stays unique"
+    );
+    Ok(())
+}
+
+#[test]
+fn affinity_date_task_is_accepted_and_completes_its_appointment_reward() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "INSERT OR IGNORE INTO qy_character(role,character,level) VALUES(?1,1004,1)",
+        params![role],
+    )?;
+    let uid: i64 = env.game.db()?.query_row(
+        "SELECT instance FROM qy_character WHERE role=?1 AND character=1004",
+        params![role],
+        |r| r.get(0),
+    )?;
+    env.call("CS_REQ_AFFINITY_INFO", json!({}))?;
+    // The appointment of the second date task is unlocked at affinity level 7.
+    let row = query(
+        env.game.db()?,
+        "SELECT data FROM qy_affinity WHERE role=?1 AND uid=?2",
+        params![role, uid],
+    )?;
+    let mut info = env
+        .game
+        .catalog()
+        .decode("msg.AffinityInfo", &blob(&row[0]["data"])?)?;
+    info["level"] = json!(7);
+    info["exp"] = json!(0);
+    let encoded = env.game.catalog().encode("msg.AffinityInfo", &info)?;
+    env.game.db()?.execute(
+        "UPDATE qy_affinity SET data=?1 WHERE role=?2 AND uid=?3",
+        params![encoded, role, uid],
+    )?;
+    // The appointment requires the authored unlock task to be finished.
+    let unlock_step: i64 = env
+        .game
+        .content
+        .tasks
+        .get(&(1, 91003))
+        .map(|task| numbers(task, "steps")[0])
+        .unwrap_or(0);
+    env.game.db()?.execute(
+        "INSERT OR REPLACE INTO offline_quest VALUES(?1,1,91003,?2,1,1)",
+        params![role, unlock_step],
+    )?;
+    let accepted = env.reply(
+        "CS_REQ_AFFINITY_ACCEPT_DATE_TASK",
+        json!({"id": 100402}),
+        "SC_RES_AFFINITY_ACCEPT_DATE_TASK",
+    )?;
+    assert_eq!(i(&accepted, "result"), 0);
+    assert_eq!(i(&accepted, "id"), 100402);
+    assert_eq!(i(&accepted, "date_task_id"), 111001);
+    let started: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM offline_quest WHERE role=?1 AND type=1 AND task=111001 AND finished=0",
+        params![role],
+        |r| r.get(0),
+    )?;
+    assert_eq!(started, 1, "the date task is started");
+    // A locked appointment is refused.
+    let locked = env.reply(
+        "CS_REQ_AFFINITY_ACCEPT_DATE_TASK",
+        json!({"id": 100403}),
+        "SC_RES_AFFINITY_ACCEPT_DATE_TASK",
+    )?;
+    assert_ne!(
+        i(&locked, "result"),
+        0,
+        "the level 10 appointment stays locked"
+    );
+
+    let before: i64 = env.game.db()?.query_row(
+        "SELECT COALESCE(SUM(count),0) FROM offline_inventory WHERE role=?1 AND item=11201002",
+        params![role],
+        |r| r.get(0),
+    )?;
+    env.game.affinity_date_task_finished(1, 111001)?;
+    let after: i64 = env.game.db()?.query_row(
+        "SELECT COALESCE(SUM(count),0) FROM offline_inventory WHERE role=?1 AND item=11201002",
+        params![role],
+        |r| r.get(0),
+    )?;
+    assert_eq!(after, before + 3, "the appointment reward is granted");
+    let claimed: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM qy_reward_receipt WHERE role=?1 AND source='affinity-date:100402' AND state='granted'",
+        params![role],
+        |r| r.get(0),
+    )?;
+    assert_eq!(claimed, 1, "the appointment reward is recorded");
+    // The completion is not granted twice.
+    env.game.affinity_date_task_finished(1, 111001)?;
+    let repeated: i64 = env.game.db()?.query_row(
+        "SELECT COALESCE(SUM(count),0) FROM offline_inventory WHERE role=?1 AND item=11201002",
+        params![role],
+        |r| r.get(0),
+    )?;
+    assert_eq!(repeated, after, "the appointment reward stays granted once");
+    let info = env.call("CS_REQ_AFFINITY_INFO", json!({}))?;
+    let entry = rows(
+        &info
+            .iter()
+            .find(|r| r.get("affinity_list").is_some())
+            .context("affinity info reply missing")?
+            .clone(),
+        "affinity_list",
+    )
+    .iter()
+    .find(|a| i(a, "char_uid") == uid)
+    .cloned()
+    .context("owned affinity entry missing")?;
+    assert!(
+        numbers(&entry, "completed_date_task_ids").contains(&111001),
+        "the finished date task is recorded"
+    );
+    Ok(())
+}
+
+#[test]
+fn affinity_invite_spends_the_daily_invite_and_counts_the_place() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "INSERT OR IGNORE INTO qy_character(role,character,level) VALUES(?1,1004,1)",
+        params![role],
+    )?;
+    let uid: i64 = env.game.db()?.query_row(
+        "SELECT instance FROM qy_character WHERE role=?1 AND character=1004",
+        params![role],
+        |r| r.get(0),
+    )?;
+    env.call("CS_REQ_AFFINITY_INFO", json!({}))?;
+    let row = query(
+        env.game.db()?,
+        "SELECT data FROM qy_affinity WHERE role=?1 AND uid=?2",
+        params![role, uid],
+    )?;
+    let mut info = env
+        .game
+        .catalog()
+        .decode("msg.AffinityInfo", &blob(&row[0]["data"])?)?;
+    info["level"] = json!(2);
+    info["exp"] = json!(0);
+    let encoded = env.game.catalog().encode("msg.AffinityInfo", &info)?;
+    env.game.db()?.execute(
+        "UPDATE qy_affinity SET data=?1 WHERE role=?2 AND uid=?3",
+        params![encoded, role, uid],
+    )?;
+    let first = env.reply(
+        "CS_REQ_AFFINITY_INVITE_START",
+        json!({"char_uid": uid, "location_id": 12100002, "scenario_id": 883000}),
+        "SC_RES_AFFINITY_INVITE_START",
+    )?;
+    assert_eq!(i(&first, "result"), 0);
+    assert_eq!(i(&first, "invite_cnt"), 1);
+    assert_eq!(i(&first, "daily_invite_remaining_cnt"), 1);
+    let second = env.reply(
+        "CS_REQ_AFFINITY_INVITE_START",
+        json!({"char_uid": uid, "location_id": 12100002, "scenario_id": 883001}),
+        "SC_RES_AFFINITY_INVITE_START",
+    )?;
+    assert_eq!(i(&second, "result"), 0);
+    assert_eq!(i(&second, "invite_cnt"), 2);
+    assert_eq!(i(&second, "daily_invite_remaining_cnt"), 0);
+    let exhausted = env.reply(
+        "CS_REQ_AFFINITY_INVITE_START",
+        json!({"char_uid": uid, "location_id": 12100002, "scenario_id": 883000}),
+        "SC_RES_AFFINITY_INVITE_START",
+    )?;
+    assert_eq!(
+        i(&exhausted, "result"),
+        i64::from(
+            env.game
+                .catalog()
+                .code("ENM_TEXT_AFFINITY_INVITE_NOT_ENOUGH_CNT")?
+        ),
+        "the daily invite count is limited"
+    );
+    let foreign = env.reply(
+        "CS_REQ_AFFINITY_INVITE_START",
+        json!({"char_uid": uid, "location_id": 12100002, "scenario_id": 883014}),
+        "SC_RES_AFFINITY_INVITE_START",
+    )?;
+    assert_ne!(i(&foreign, "result"), 0, "a foreign scenario is refused");
+    let info = env.call("CS_REQ_AFFINITY_INFO", json!({}))?;
+    let snapshot = info
+        .iter()
+        .find(|r| r.get("affinity_list").is_some())
+        .context("affinity info reply missing")?;
+    assert_eq!(i(snapshot, "daily_invite_remaining_cnt"), 0);
+    let entry = rows(snapshot, "affinity_list")
+        .iter()
+        .find(|a| i(a, "char_uid") == uid)
+        .cloned()
+        .context("owned affinity entry missing")?;
+    let places = rows(&entry, "invite_location_list");
+    assert_eq!(places.len(), 1);
+    assert_eq!(i(&places[0], "invite_cnt"), 2);
+    assert_eq!(numbers(&places[0], "scenario_ids"), vec![883000, 883001]);
+    Ok(())
+}
+
+#[test]
+fn affinity_rollback_task_restores_the_date_task_and_is_rate_limited() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    let steps = numbers(
+        env.game
+            .content
+            .tasks
+            .get(&(1, 111001))
+            .context("authored date task missing")?,
+        "steps",
+    );
+    env.game.db()?.execute(
+        "INSERT OR REPLACE INTO offline_quest VALUES(?1,1,111001,?2,1,0)",
+        params![role, steps[1]],
+    )?;
+    env.game.db()?.execute(
+        "INSERT OR REPLACE INTO offline_quest_action VALUES(?1,1,111001,1110010100,1)",
+        params![role],
+    )?;
+    let reply = env.reply(
+        "CS_REQ_AFFINITY_ROLLBACK_TASK",
+        json!({}),
+        "SC_RES_AFFINITY_ROLLBACK_TASK",
+    )?;
+    assert_eq!(i(&reply, "result"), 0);
+    let current: i64 = env.game.db()?.query_row(
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=111001",
+        params![role],
+        |r| r.get(0),
+    )?;
+    assert_eq!(current, steps[0], "the date task returns to its first step");
+    let cleared: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM offline_quest_action WHERE role=?1 AND type=1 AND task=111001",
+        params![role],
+        |r| r.get(0),
+    )?;
+    assert_eq!(cleared, 0, "the rolled back task loses its progress");
+    let repeated = env.reply(
+        "CS_REQ_AFFINITY_ROLLBACK_TASK",
+        json!({}),
+        "SC_RES_AFFINITY_ROLLBACK_TASK",
+    )?;
+    assert_eq!(
+        i(&repeated, "result"),
+        i64::from(
+            env.game
+                .catalog()
+                .code("ENM_TEXT_AFFINITY_ROLLBACK_TASK_TOO_FREQUENT")?
+        ),
+        "the rollback request is rate limited"
+    );
+    Ok(())
+}
+
+#[test]
 fn affinity_memoir_events_photo_cover_and_assistant_persist() -> Result<()> {
     fn char_uid_for(game: &Game, role: i64, character: i64) -> Result<i64> {
         game.db()?.execute(

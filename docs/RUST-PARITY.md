@@ -59,14 +59,21 @@ checks that were actually executed.
   The 13 authored failure conditions without a rollback step stay pending
   instead of inventing a destination.
 - Affinity subsystems `CS_REQ_AFFINITY_COUPLE_ACTION`,
-  `CS_REQ_AFFINITY_ACCEPT_DATE_TASK`, `CS_REQ_AFFINITY_INVITE_START` and
-  `CS_REQ_AFFINITY_ROLLBACK_TASK` remain unimplemented. Memoir recording covers
+  `CS_REQ_AFFINITY_ACCEPT_DATE_TASK` and `CS_REQ_AFFINITY_INVITE_START` are
+  implemented from the authored affinity tables: a couple action records its
+  completion, unlocks its memoir photo and runs the type-17 event, an
+  appointment starts its date task and grants the appointment reward once
+  through its receipt, and an invite spends one of the two daily invites of
+  the role. `CS_REQ_AFFINITY_ROLLBACK_TASK` returns the in-flight date tasks
+  to their first step with a local rate limit. The daily invite reset follows
+  the same local 00:00 UTC policy as the gift allowance, and the return-gift
+  threshold still blocks gifts before the threshold is reached.
+  Memoir recording covers
   `IsRecord` `p_affinityevent` types with `c_affinityevent` config (15, 17, 20-27),
   deduplicated per `(char_uid, event_type, param)` as a documented local
   idempotency policy. Event triggers for `PoiTaskFinished`/`WorldBattle`/
   `OpenChest`/`LetterReceived` and non-Souvenir photo unlocks are not yet wired
-  into those gameplay subsystems, and date tasks/couple actions have no
-  `completed_*` progression yet.
+  into those gameplay subsystems.
 - Story temporary teams remain limited to the two prologue sources
   (100010135/team 13 and 100010146/team 12). Other authored world sources such
   as 1100216/team 16 (task 11002 steps 11002024-11002025, protagonist + 劳伦)

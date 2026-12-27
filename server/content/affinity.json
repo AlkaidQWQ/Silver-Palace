@@ -1,6 +1,6 @@
 {
   "client_sha256": "a100d60c3fd46452060778bcb6931c290382a3a83080717ee4e717eebcda0b45",
-  "provenance": "Latest mounted numeric P_Affinity tables and recovered AffinityCommConfType symbols. No dialogue, private keys, archives or user progress. Added p_affinityevent, c_affinityevent, c_affinitymemoir and c_affinityassistantpos from SilverPalace_Data/BinData for memoir event rules, text-config validation, photo ownership and assistant positions.",
+  "provenance": "Latest mounted numeric P_Affinity tables and recovered AffinityCommConfType symbols. No dialogue, private keys, archives or user progress. Added p_affinityevent, c_affinityevent, c_affinitymemoir and c_affinityassistantpos from SilverPalace_Data/BinData for memoir event rules, text-config validation, photo ownership and assistant positions. p_affinityinteractionreward carries the couple-action photo mapping and the date-task appointments, c_affinityanimation the couple actions, c_affinityinvitelocation the invite places, and p_affinitycharactertask the character-task mapping.",
   "characters": [
     1004,
     1003,
@@ -5879,6 +5879,649 @@
             "0"
           ]
         }
+      }
+    ],
+    "p_affinityinteractionreward": [
+      {
+        "ID": 100401,
+        "CharacterID": 1004,
+        "DateTaskID": [
+          111003
+        ],
+        "SubDateTaskID": [
+          "111020=111021=111022"
+        ],
+        "UnlockTaskID": [
+          91003
+        ],
+        "DateReward": [
+          "11201002=3",
+          "12230001=3",
+          "1=10000"
+        ],
+        "TaskMemoirPhotoID": 100402
+      },
+      {
+        "ID": 100402,
+        "CharacterID": 1004,
+        "DateTaskID": [
+          111001
+        ],
+        "UnlockTaskID": [
+          91003
+        ],
+        "DateReward": [
+          "11201002=3",
+          "12230001=3",
+          "1=10000"
+        ],
+        "TaskMemoirPhotoID": 100403
+      },
+      {
+        "ID": 100403,
+        "CharacterID": 1004,
+        "DateTaskID": [
+          111004
+        ],
+        "UnlockTaskID": [
+          91003
+        ],
+        "DateReward": [
+          "11201002=3",
+          "12230001=3",
+          "1=10000",
+          "21800007=1"
+        ],
+        "TaskMemoirPhotoID": 100404
+      },
+      {
+        "ID": 100404,
+        "CharacterID": 1004,
+        "CoupleActionID": 100401,
+        "MemoirPhotoID": 100401
+      },
+      {
+        "ID": 100301,
+        "CharacterID": 1003,
+        "CoupleActionID": 100301,
+        "MemoirPhotoID": 100301
+      },
+      {
+        "ID": 100801,
+        "CharacterID": 1008,
+        "CoupleActionID": 100801,
+        "MemoirPhotoID": 100801
+      },
+      {
+        "ID": 150501,
+        "CharacterID": 1505,
+        "DateTaskID": [
+          111017
+        ],
+        "UnlockTaskID": [
+          21001
+        ],
+        "DateReward": [
+          "11201002=3",
+          "12230001=3",
+          "1=10000"
+        ],
+        "TaskMemoirPhotoID": 150502
+      },
+      {
+        "ID": 150502,
+        "CharacterID": 1505,
+        "CoupleActionID": 150501,
+        "MemoirPhotoID": 150501
+      },
+      {
+        "ID": 150401,
+        "CharacterID": 1504,
+        "DateTaskID": [
+          111008
+        ],
+        "UnlockTaskID": [
+          21137
+        ],
+        "DateReward": [
+          "11201002=3",
+          "12230001=3",
+          "1=10000"
+        ],
+        "TaskMemoirPhotoID": 150402
+      },
+      {
+        "ID": 150402,
+        "CharacterID": 1504,
+        "CoupleActionID": 150401,
+        "MemoirPhotoID": 150401
+      },
+      {
+        "ID": 150301,
+        "CharacterID": 1503,
+        "CoupleActionID": 150301,
+        "MemoirPhotoID": 150301
+      },
+      {
+        "ID": 150101,
+        "CharacterID": 1501,
+        "DateTaskID": [
+          111005
+        ],
+        "UnlockTaskID": [
+          91003
+        ],
+        "DateReward": [
+          "11201002=3",
+          "12230001=3",
+          "1=10000"
+        ],
+        "TaskMemoirPhotoID": 150101
+      },
+      {
+        "ID": 150701,
+        "CharacterID": 1507,
+        "DateTaskID": [
+          111014,
+          111019
+        ],
+        "UnlockTaskID": [
+          11036
+        ],
+        "DateReward": [
+          "11201002=3",
+          "12230001=3",
+          "1=10000"
+        ],
+        "TaskMemoirPhotoID": 150702
+      },
+      {
+        "ID": 150702,
+        "CharacterID": 1507,
+        "CoupleActionID": 150701,
+        "MemoirPhotoID": 150701
+      },
+      {
+        "ID": 150201,
+        "CharacterID": 1502,
+        "CoupleActionID": 150201,
+        "MemoirPhotoID": 150201
+      },
+      {
+        "ID": 101301,
+        "CharacterID": 1013,
+        "CoupleActionID": 101301,
+        "MemoirPhotoID": 101301
+      },
+      {
+        "ID": 101601,
+        "CharacterID": 1016,
+        "CoupleActionID": 101601,
+        "MemoirPhotoID": 101601
+      },
+      {
+        "ID": 101401,
+        "CharacterID": 1014,
+        "CoupleActionID": 101401,
+        "MemoirPhotoID": 101401
+      },
+      {
+        "ID": 101101,
+        "CharacterID": 1011,
+        "CoupleActionID": 101101,
+        "MemoirPhotoID": 101101
+      },
+      {
+        "ID": 100701,
+        "CharacterID": 1007,
+        "CoupleActionID": 100701,
+        "MemoirPhotoID": 100701
+      },
+      {
+        "ID": 100601,
+        "CharacterID": 1006,
+        "CoupleActionID": 100601,
+        "MemoirPhotoID": 100601
+      },
+      {
+        "ID": 100501,
+        "CharacterID": 1005,
+        "CoupleActionID": 100501,
+        "MemoirPhotoID": 100501
+      },
+      {
+        "ID": 101001,
+        "CharacterID": 1010,
+        "CoupleActionID": 101001,
+        "MemoirPhotoID": 101001
+      },
+      {
+        "ID": 150901,
+        "CharacterID": 1509,
+        "CoupleActionID": 150901,
+        "MemoirPhotoID": 150901
+      }
+    ],
+    "c_affinityinvitelocation": [
+      {
+        "ID": 12100001,
+        "Name": 1951000213,
+        "Disctrict": 1951000221,
+        "FirstTimeScenarioIDs": "1503=883014#1502=883018#1501=883046#1010=883052#1008=883060#1013=883072",
+        "ScenarioIDs": "1503=883015#1502=883019#1501=883047#1010=883053#1008=883061#1013=883073",
+        "Position": {
+          "items": [
+            "FVector",
+            "88510",
+            "14420",
+            "35060"
+          ]
+        },
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_Area_100001001003.T_AffinityUI_OutDoor_Area_100001001003",
+        "BGPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_CG_100001001003.T_AffinityUI_OutDoor_CG_100001001003"
+      },
+      {
+        "ID": 12100002,
+        "Name": 1951000214,
+        "Disctrict": 1951000222,
+        "FirstTimeScenarioIDs": "1004=883000#1016=883026#1505=883066#1013=883074#1007=883084#1509=883104",
+        "ScenarioIDs": "1004=883001#1016=883027#1505=883067#1013=883075#1007=883085#1509=883105",
+        "Position": {
+          "items": [
+            "FVector",
+            "55683",
+            "71250",
+            "33913"
+          ]
+        },
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_Area_100001002004.T_AffinityUI_OutDoor_Area_100001002004",
+        "BGPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_CG_100001002004.T_AffinityUI_OutDoor_CG_100001002004"
+      },
+      {
+        "ID": 12100003,
+        "Name": 1951000215,
+        "Disctrict": 1951000223,
+        "FirstTimeScenarioIDs": "1004=883002#1502=883022#1011=883034#1006=883040#1014=883080#1007=883086#1009=883098",
+        "ScenarioIDs": "1004=883003#1502=883023#1011=883035#1006=883041#1014=883081#1007=883087#1009=883099",
+        "Position": {
+          "items": [
+            "FVector",
+            "132187.737952",
+            "41439.456541",
+            "32203"
+          ]
+        },
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_Area_100001001002.T_AffinityUI_OutDoor_Area_100001001002",
+        "BGPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_CG_100001001002.T_AffinityUI_OutDoor_CG_100001001002"
+      },
+      {
+        "ID": 12100004,
+        "Name": 1951000216,
+        "Disctrict": 1951000224,
+        "FirstTimeScenarioIDs": "1504=883108#1016=883028#1011=883030#1501=883044#1008=883064#1505=883070#1013=883076",
+        "ScenarioIDs": "1504=883109#1016=883029#1011=883031#1501=883045#1008=883065#1505=883071#1013=883077",
+        "Position": {
+          "items": [
+            "FVector",
+            "172365.561787",
+            "39379.105110",
+            "32152.300096"
+          ]
+        },
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_Area_001.T_AffinityUI_OutDoor_Area_001",
+        "BGPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_CG_001.T_AffinityUI_OutDoor_CG_001"
+      },
+      {
+        "ID": 12100005,
+        "Name": 1951000217,
+        "Disctrict": 1951000225,
+        "FirstTimeScenarioIDs": "1502=883020#1010=883050#1003=883058#1505=883068#1014=883082#1007=883088#1005=883090#1009=883096",
+        "ScenarioIDs": "1502=883021#1010=883051#1003=883059#1505=883069#1014=883083#1007=883089#1005=883091#1009=883097",
+        "Position": {
+          "items": [
+            "FVector",
+            "150661.809187",
+            "84002.012819",
+            "32164.071224"
+          ]
+        },
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_Area_002.T_AffinityUI_OutDoor_Area_002",
+        "BGPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_CG_002.T_AffinityUI_OutDoor_CG_002"
+      },
+      {
+        "ID": 12100006,
+        "Name": 1951000218,
+        "Disctrict": 1951000223,
+        "FirstTimeScenarioIDs": "1504=883006#1011=883032#1501=883042#1003=883056#1005=883092",
+        "ScenarioIDs": "1504=883007#1011=883033#1501=883043#1003=883057#1005=883093",
+        "Position": {
+          "items": [
+            "FVector",
+            "121485",
+            "61740",
+            "32535"
+          ]
+        },
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_Area_003.T_AffinityUI_OutDoor_Area_003",
+        "BGPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_CG_003.T_AffinityUI_OutDoor_CG_003"
+      },
+      {
+        "ID": 12100007,
+        "Name": 1951000219,
+        "Disctrict": 1951000226,
+        "FirstTimeScenarioIDs": "1004=883004#1504=883008#1503=883012#1006=883036#1005=883094#1009=883100#1509=883106",
+        "ScenarioIDs": "1004=883005#1504=883009#1503=883013#1006=883037#1005=883095#1009=883101#1509=883107",
+        "Position": {
+          "items": [
+            "FVector",
+            "78344",
+            "92188",
+            "32213"
+          ]
+        },
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_Area_100001002006.T_AffinityUI_OutDoor_Area_100001002006",
+        "BGPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_CG_100001002006.T_AffinityUI_OutDoor_CG_100001002006"
+      },
+      {
+        "ID": 12100008,
+        "Name": 1951000220,
+        "Disctrict": 1951000227,
+        "FirstTimeScenarioIDs": "1503=883010#1016=883024#1006=883038#1010=883048#1003=883054#1008=883062#1014=883078#1509=883102",
+        "ScenarioIDs": "1503=883011#1016=883025#1006=883039#1010=883049#1003=883055#1008=883063#1014=883079#1509=883103",
+        "Position": {
+          "items": [
+            "FVector",
+            "139805",
+            "33521",
+            "32240"
+          ]
+        },
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_Area_801001001001.T_AffinityUI_OutDoor_Area_801001001001",
+        "BGPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_CG_801001001001.T_AffinityUI_OutDoor_CG_801001001001"
+      },
+      {
+        "ID": 12100009,
+        "Name": 1951000170,
+        "Disctrict": 1951000170,
+        "FirstTimeScenarioIDs": "1507=883016",
+        "ScenarioIDs": "1507=883017",
+        "Position": {
+          "items": [
+            "FVector",
+            "196551",
+            "33265",
+            "32198"
+          ]
+        },
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_Area_004.T_AffinityUI_OutDoor_Area_004",
+        "BGPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/OutDoor/T_AffinityUI_OutDoor_CG_004.T_AffinityUI_OutDoor_CG_004"
+      }
+    ],
+    "c_affinityanimation": [
+      {
+        "ID": 100000,
+        "Name": 1951000128,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_006.T_AffinityUI_Action_006",
+        "AnimType": 2,
+        "InteractionType": 2
+      },
+      {
+        "ID": 100401,
+        "Name": 1951000131,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_001.T_AffinityUI_Action_001",
+        "ScenarioID": 31332,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 95,
+        "CheckHeight": 180,
+        "OffsetDistance": 147.46182,
+        "OffsetYaw": -3.401781
+      },
+      {
+        "ID": 100402,
+        "Name": 1951000129,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_004.T_AffinityUI_Action_004",
+        "AnimType": 2,
+        "InteractionType": 3
+      },
+      {
+        "ID": 100801,
+        "Name": 1951000134,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_000.T_AffinityUI_Action_000",
+        "ScenarioID": 31331,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 65,
+        "CheckHeight": 180,
+        "OffsetDistance": 69.30236,
+        "OffsetYaw": -4.2699866
+      },
+      {
+        "ID": 100301,
+        "Name": 1951000132,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_005.T_AffinityUI_Action_005",
+        "ScenarioID": 31334,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 110,
+        "CheckHeight": 180,
+        "OffsetDistance": 88.8102,
+        "OffsetYaw": 0.122578315
+      },
+      {
+        "ID": 150101,
+        "Name": 1951000129,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_004.T_AffinityUI_Action_004",
+        "AnimType": 2,
+        "InteractionType": 3
+      },
+      {
+        "ID": 150501,
+        "Name": 1951000130,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_007.T_AffinityUI_Action_007",
+        "ScenarioID": 79991,
+        "AnimType": 2,
+        "InteractionType": 4
+      },
+      {
+        "ID": 150502,
+        "Name": 1951000129,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_004.T_AffinityUI_Action_004",
+        "AnimType": 2,
+        "InteractionType": 3
+      },
+      {
+        "ID": 150401,
+        "Name": 1951000133,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_003.T_AffinityUI_Action_003",
+        "ScenarioID": 31333,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 360,
+        "CheckHeight": 180,
+        "OffsetDistance": 300,
+        "OffsetYaw": 40
+      },
+      {
+        "ID": 150301,
+        "Name": 1951000135,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_002.T_AffinityUI_Action_002",
+        "ScenarioID": 31330,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 150,
+        "CheckHeight": 190,
+        "OffsetDistance": 0,
+        "OffsetYaw": 0
+      },
+      {
+        "ID": 100901,
+        "Name": 1951000129,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_004.T_AffinityUI_Action_004",
+        "AnimType": 2,
+        "InteractionType": 3
+      },
+      {
+        "ID": 150701,
+        "Name": 1951000231,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_010.T_AffinityUI_Action_010",
+        "ScenarioID": 31335,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 90,
+        "CheckHeight": 180,
+        "OffsetDistance": 129.51591,
+        "OffsetYaw": -6.221971
+      },
+      {
+        "ID": 150201,
+        "Name": 1951000232,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_008.T_AffinityUI_Action_008",
+        "ScenarioID": 31337,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 70,
+        "CheckHeight": 190,
+        "OffsetDistance": 77.788605,
+        "OffsetYaw": 5.063796
+      },
+      {
+        "ID": 101301,
+        "Name": 1951000233,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Action/T_AffinityUI_Action_011.T_AffinityUI_Action_011",
+        "ScenarioID": 880000,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 75,
+        "CheckHeight": 260,
+        "OffsetDistance": 87.95,
+        "OffsetYaw": -1.2881246
+      },
+      {
+        "ID": 101601,
+        "Name": 1951000234,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Icon/T_AffinityUI_Icon_016.T_AffinityUI_Icon_016",
+        "ScenarioID": 880001,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 75,
+        "CheckHeight": 180,
+        "OffsetDistance": 95.6,
+        "OffsetYaw": 2.253423
+      },
+      {
+        "ID": 101401,
+        "Name": 1951000235,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Icon/T_AffinityUI_Icon_014.T_AffinityUI_Icon_014",
+        "ScenarioID": 880002,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 75,
+        "CheckHeight": 180,
+        "OffsetDistance": 87.064,
+        "OffsetYaw": 6.528088
+      },
+      {
+        "ID": 101101,
+        "Name": 1951000236,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Icon/T_AffinityUI_Icon_010.T_AffinityUI_Icon_010",
+        "ScenarioID": 880003,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 75,
+        "CheckHeight": 180,
+        "OffsetDistance": 76.9,
+        "OffsetYaw": 1.0559441
+      },
+      {
+        "ID": 100701,
+        "Name": 1951000237,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Icon/T_AffinityUI_Icon_013.T_AffinityUI_Icon_013",
+        "ScenarioID": 880004,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 150,
+        "CheckHeight": 180,
+        "OffsetDistance": 109.15924,
+        "OffsetYaw": -11.064957
+      },
+      {
+        "ID": 100601,
+        "Name": 1951000238,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Icon/T_AffinityUI_Icon_009.T_AffinityUI_Icon_009",
+        "ScenarioID": 880005,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 80,
+        "CheckHeight": 190,
+        "OffsetDistance": 111.74826,
+        "OffsetYaw": -4.37932
+      },
+      {
+        "ID": 100501,
+        "Name": 1951000239,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Icon/T_AffinityUI_Icon_011.T_AffinityUI_Icon_011",
+        "ScenarioID": 880006,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 120,
+        "CheckHeight": 180,
+        "OffsetDistance": 100,
+        "OffsetYaw": -4.1506233
+      },
+      {
+        "ID": 101001,
+        "Name": 1951000240,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Icon/T_AffinityUI_Icon_012.T_AffinityUI_Icon_012",
+        "ScenarioID": 880007,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 80,
+        "CheckHeight": 200,
+        "OffsetDistance": 90.22,
+        "OffsetYaw": 1.2722218
+      },
+      {
+        "ID": 150901,
+        "Name": 1951000241,
+        "IconPath": "/Game/UI/Common/Atlas/Icon/AffinityUI/Icon/T_AffinityUI_Icon_015.T_AffinityUI_Icon_015",
+        "ScenarioID": 880008,
+        "AnimType": 2,
+        "InteractionType": 5,
+        "CheckRadius": 70,
+        "CheckHeight": 180,
+        "OffsetDistance": 74.61,
+        "OffsetYaw": 1.1062962
+      }
+    ],
+    "p_affinitycharactertask": [
+      {
+        "ID": 1003,
+        "TaskID": 70108
+      },
+      {
+        "ID": 1504,
+        "TaskID": 21137
+      },
+      {
+        "ID": 1006,
+        "TaskID": 31011
+      },
+      {
+        "ID": 1505,
+        "TaskID": 21001
+      },
+      {
+        "ID": 1009,
+        "TaskID": 21125
+      },
+      {
+        "ID": 1502,
+        "TaskID": 21122
+      },
+      {
+        "ID": 1501,
+        "TaskID": 11031
       }
     ]
   },
