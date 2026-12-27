@@ -234,17 +234,9 @@ impl Game {
             );
         }
         if u == self.effect("AddBuffEffect") {
-            // Buff-shop food carries a p_itemeffecttable entry. The edible buff and
-            // satiety side effect are not modelled yet; the purchased item is stored
-            // in the bag rather than consumed.
-            return check(
-                args.len() == 1
-                    && self
-                        .content
-                        .row("economy", "p_itemeffecttable", id)
-                        .is_some(),
-                "Item buff effect template is unavailable",
-            );
+            // Buff food carries a p_itemeffecttable entry whose buff list is
+            // applied as authored outside buffs.
+            return self.buff_effect(item).map(|_| ());
         }
         for (effect, source, tables) in [
             (
@@ -422,6 +414,14 @@ impl Game {
         if u == self.effect("AddStamina") && flag(d, "AutoUse") {
             let amount = id.checked_mul(count).context("Stamina amount overflow")?;
             self.add_stamina(amount, changes)?;
+            self.asset_audit(source, item, count, self.owned(item)?)?;
+            return Ok(());
+        }
+        if u == self.effect("AddBuffEffect") && flag(d, "AutoUse") {
+            // The buff shop items have no use button in the bag, the authored
+            // outside buffs are applied when the item is granted.
+            let buffs = self.buff_effect(item)?;
+            self.apply_buffs(&buffs, changes)?;
             self.asset_audit(source, item, count, self.owned(item)?)?;
             return Ok(());
         }
@@ -736,6 +736,29 @@ impl Game {
             "Stamina holding limit exceeded",
         )?;
         self.db()?.execute("UPDATE qy_energy SET stamina=stamina+?1,anchor=CASE WHEN stamina+?1>=?2 THEN ?3 ELSE anchor END WHERE role=?4",params![amount,self.energy_constant("StaminaRegenMax")?,crate::now(),role])?;
+        changes.push(self.r(
+            "SC_PLAYER_ATTR_UPDATE_NTF",
+            json!({"update_attrs":self.energy()?.1}),
+        )?);
+        Ok(())
+    }
+    pub(super) fn add_satiety(&self, amount: i64, changes: &mut Vec<Envelope>) -> Result<()> {
+        self.energy()?;
+        let role = self.role()?;
+        let limit = self.energy_constant("SatietyLimit")?;
+        let current: i64 =
+            self.db()?
+                .query_row("SELECT satiety FROM qy_energy WHERE role=?1", [role], |r| {
+                    r.get(0)
+                })?;
+        check(
+            amount > 0 && current + amount <= limit,
+            "Satiety holding limit exceeded",
+        )?;
+        self.db()?.execute(
+            "UPDATE qy_energy SET satiety=satiety+?1 WHERE role=?2",
+            params![amount, role],
+        )?;
         changes.push(self.r(
             "SC_PLAYER_ATTR_UPDATE_NTF",
             json!({"update_attrs":self.energy()?.1}),

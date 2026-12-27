@@ -163,6 +163,16 @@ as evidence that a story sequence works.
   in one transaction. Unsupported result effects roll back the entire craft.
 - Supported fixed reward boxes and recipe items can be used. Unknown item
   effects return an explicit error and preserve the item.
+- Items with the `AddBuffEffect` use type apply the outside buffs of their
+  `p_itemeffecttable` effect row. The server records every buff in `qy_buff`
+  with the authored battle count from `p_outsidebufftable`, replaces the buffs
+  of the same mutex group, refreshes a buff that is used twice and reports the
+  change through `SC_BUFF_ADD`, `SC_BUFF_DEL` and `SC_BUFF_UPDATE`. The
+  login-time `CS_BUFF_SYNC` returns the buffs of the role and expired buffs
+  are dropped. Buff items whose effect row is missing stay rejected, and the
+  buff shop items are applied when they are granted because the client shows
+  no use button for them. The healing and attribute bonus of a buff stay
+  client side; the server keeps the state and the protocol in sync only.
 
 ## Quest rewards and save compatibility
 

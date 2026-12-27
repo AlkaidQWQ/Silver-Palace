@@ -973,10 +973,24 @@ fn buff_shop_serves_authored_goods_and_shop_order_step_completes_on_purchase() -
     );
     let bag = query(
         env.game.db()?,
-        "SELECT count FROM offline_inventory WHERE role=?1 AND item=21207001",
+        "SELECT COALESCE(SUM(count),0) AS count FROM offline_inventory WHERE role=?1 AND item=21207001",
         [role],
     )?;
-    assert_eq!(i(&bag[0], "count"), 1);
+    assert_eq!(
+        i(&bag[0], "count"),
+        0,
+        "auto-use buff items are applied instead of stored"
+    );
+    let buffs = query(
+        env.game.db()?,
+        "SELECT buff FROM qy_buff WHERE role=?1 ORDER BY buff",
+        [role],
+    )?;
+    assert_eq!(
+        buffs.iter().map(|r| i(r, "buff")).collect::<Vec<_>>(),
+        vec![130001, 150011],
+        "buff shop purchase must apply the authored buffs"
+    );
 
     env.game.quest_pump()?;
     let after = query(
@@ -2472,5 +2486,98 @@ fn activity_list_res_encodes_task_submessages_required_by_client_lua() -> Result
             );
         }
     }
+    Ok(())
+}
+#[test]
+fn buff_item_use_applies_authored_outside_buffs() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_inventory VALUES(?1,?2,1) ON CONFLICT(role,item) DO UPDATE SET count=excluded.count",
+        params![role, 21206001],
+    )?;
+    let character: i64 = env.game.db()?.query_row(
+        "SELECT instance FROM qy_character WHERE role=?1 ORDER BY instance LIMIT 1",
+        [role],
+        |r| r.get(0),
+    )?;
+    let replies = env.call(
+        "CS_ITEM_USE_COUNT",
+        json!({"item_id":21206001,"item_num":1,"params":[character]}),
+    )?;
+    let used = replies
+        .iter()
+        .find(|r| r.get("total").is_some())
+        .context("item use reply missing")?;
+    assert_eq!(i(used, "result"), 0, "buff item use must succeed");
+    let added = replies
+        .iter()
+        .find(|r| r.get("data").is_some())
+        .context("buff add reply missing")?;
+    assert_eq!(i(&added["data"], "id"), 140001);
+    assert_eq!(i(&added["data"], "left_time"), -1);
+    assert_eq!(i(&added["data"], "left_battle"), 1);
+    let stored = query(
+        env.game.db()?,
+        "SELECT buff FROM qy_buff WHERE role=?1",
+        [role],
+    )?;
+    assert_eq!(stored.len(), 1);
+    assert_eq!(i(&stored[0], "buff"), 140001);
+    let bag = query(
+        env.game.db()?,
+        "SELECT count FROM offline_inventory WHERE role=?1 AND item=21206001",
+        [role],
+    )?;
+    assert_eq!(i(&bag[0], "count"), 0, "used buff item must be consumed");
+    let sync = env.call("CS_BUFF_SYNC", json!({}))?;
+    let data = rows(sync.first().context("buff sync reply missing")?, "data");
+    assert_eq!(data.len(), 1);
+    assert_eq!(i(&data[0], "id"), 140001);
+    Ok(())
+}
+#[test]
+fn buff_item_rejects_unauthored_effect_and_replaces_mutex_group() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_inventory VALUES(?1,?2,1) ON CONFLICT(role,item) DO UPDATE SET count=excluded.count",
+        params![role, 21206031],
+    )?;
+    let rejected = env.call(
+        "CS_ITEM_USE_COUNT",
+        json!({"item_id":21206031,"item_num":1}),
+    )?;
+    let used = rejected
+        .iter()
+        .find(|r| r.get("total").is_some())
+        .context("item use reply missing")?;
+    assert_ne!(i(used, "result"), 0, "unauthored buff effect must fail");
+    let empty = query(
+        env.game.db()?,
+        "SELECT buff FROM qy_buff WHERE role=?1",
+        [role],
+    )?;
+    assert!(empty.is_empty(), "rejected item must not apply a buff");
+    let bag = query(
+        env.game.db()?,
+        "SELECT count FROM offline_inventory WHERE role=?1 AND item=21206031",
+        [role],
+    )?;
+    assert_eq!(i(&bag[0], "count"), 1, "rejected item must stay in the bag");
+    for item in [21207001, 21206046] {
+        env.game.db()?.execute(
+            "INSERT INTO offline_inventory VALUES(?1,?2,1) ON CONFLICT(role,item) DO UPDATE SET count=excluded.count",
+            params![role, item],
+        )?;
+        env.call("CS_ITEM_USE_COUNT", json!({"item_id":item,"item_num":1}))?;
+    }
+    let stored = query(
+        env.game.db()?,
+        "SELECT buff FROM qy_buff WHERE role=?1 ORDER BY buff",
+        [role],
+    )?;
+    let ids = stored.iter().map(|r| i(r, "buff")).collect::<Vec<_>>();
+    assert_eq!(ids, vec![120013, 150011], "mutex group buff must replace");
     Ok(())
 }

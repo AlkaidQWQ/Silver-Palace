@@ -159,7 +159,7 @@
     {
       "type": 52,
       "operation": "wait_shop_purchase",
-      "evidence": "The sole authored row (1100304000, task 11003 step 11003040 'order at the counter') names shop 202, which p_shoptable marks Type 1 (Buff) with goods groups 1 and 4. Those groups exist only in p_shopbufftable (20100001-3, 20200001-3; items 21207001-3/21207010-12). The client's BuffShop UI queries CS_SHOP_GOODS / CS_SHOP_BUY, and a successful purchase persists qy_shop_purchase for the goods id. The action completes once any shop-202 goods row is recorded as purchased. The satiety/buff side effect of the auto-use items is not modelled; ElapsedTime!=0 buff shops stay gated.",
+      "evidence": "The sole authored row (1100304000, task 11003 step 11003040 'order at the counter') names shop 202, which p_shoptable marks Type 1 (Buff) with goods groups 1 and 4. Those groups exist only in p_shopbufftable (20100001-3, 20200001-3; items 21207001-3/21207010-12). The client's BuffShop UI queries CS_SHOP_GOODS / CS_SHOP_BUY, and a successful purchase persists qy_shop_purchase for the goods id. The action completes once any shop-202 goods row is recorded as purchased. The purchased buff items apply their authored outside buffs on grant because the client has no use button for them. ElapsedTime!=0 buff shops stay gated.",
       "runtime_verified": false
     },
     {

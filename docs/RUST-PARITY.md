@@ -51,8 +51,18 @@ checks that were actually executed.
   `wait_shop_purchase`, `activate_quest`); type 52 is backed by the buff-shop
   catalog (p_shopbufftable rows for groups 1/4) and qy_shop_purchase, grounding
   `wait_shop_purchase` in the shop-202 ordering UI; `runtime_verified` stays
-  false. Buff-shop food purchases are granted as inventory items because the
-  AddBuffEffect satiety side effect is not modelled yet.
+  false. Buff-shop food purchases apply their authored outside buffs when the
+  item is granted, because the client shows no use button for those items.
+- Items with `UseType` `AddBuffEffect` now apply their authored outside buffs:
+  the effect row of `p_itemeffecttable` lists the buff ids of
+  `p_outsidebufftable`, and the server records them in `qy_buff` with the
+  authored battle count, replacing the buffs of the same mutex group and
+  refreshing a repeated buff. The client learns about them through
+  `SC_BUFF_ADD`, `SC_BUFF_DEL`, `SC_BUFF_UPDATE` and the login-time
+  `SC_BUFF_SYNC`. Buff items whose `Param` has no authored effect row stay
+  rejected. The buff values themselves stay client side: the server does not
+  settle the healing or the attribute bonus of a buff, it only keeps the buff
+  state and the protocol in sync.
 - A step that declares failure conditions is failed by the client report of one
   of those conditions or by the authored world-context condition, and returns to
   its rollback step with the rolled-back range losing its recorded progress.

@@ -169,6 +169,8 @@ impl Game {
                     {
                         out.extend(self.collection_unlock_battle(identity.instance)?);
                         out.extend(self.collection_unlock_battle(identity.field)?);
+                        // Buffs that count battles spend one battle count.
+                        self.consume_battle_buffs(&mut out)?;
                         // A cleared world battle reports its affinity event.
                         self.affinity_run_team_event(2, &mut out)?;
                     }

@@ -4,6 +4,7 @@ mod affinity_interaction;
 pub mod attributes;
 mod battle;
 pub mod battle_codec;
+mod buffs;
 mod cases;
 mod characters;
 mod clock;
@@ -255,6 +256,9 @@ impl Game {
             return Ok(replies);
         }
         if let Some(replies) = self.economy(name, request)? {
+            return Ok(replies);
+        }
+        if let Some(replies) = self.buffs(name, request)? {
             return Ok(replies);
         }
         if let Some(replies) = self.wear(name, request)? {
