@@ -429,6 +429,80 @@ pub fn check_manifest_freshness(install: &Path, bridge_dir: &Path) -> Result<Fre
     Ok(Freshness::Fresh)
 }
 
+/// Refresh the installed-content manifest and its preparation report from the
+/// current install. Archives that the launcher removed are dropped and
+/// archives whose size or last-write time changed are rehashed, so the
+/// manifest and the report describe the same archives.
+pub fn refresh_installed_content(
+    install: &Path,
+    bridge_dir: &Path,
+) -> Result<(usize, usize, usize)> {
+    let manifest = bridge_dir.join("Qyokala.InstalledContent.tsv");
+    let report_path = bridge_dir.join("Qyokala.ResourcePreparation.json");
+    let text = fs::read_to_string(&manifest).with_context(|| {
+        format!(
+            "无法读取内容清单 / Cannot read manifest: {}",
+            manifest.display()
+        )
+    })?;
+    let mut body = String::from(
+        "# Existing installed archives in base/cache/update order; no resource copies.\n\
+         # Refreshed against the current install: size, SHA-256 and last-write time per archive.\n",
+    );
+    let mut files = Vec::new();
+    let (mut kept, mut refreshed, mut dropped) = (0usize, 0usize, 0usize);
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() < 3 {
+            continue;
+        }
+        let relative = fields[0];
+        let path = install.join(relative.replace('/', "\\"));
+        let Ok((size, time)) = file_stamp(&path) else {
+            dropped += 1;
+            continue;
+        };
+        let recorded_size = fields[1].parse::<u64>().unwrap_or(0);
+        let recorded_time = fields
+            .get(3)
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
+        let hash = if size == recorded_size && time == recorded_time && fields[2].len() == 64 {
+            fields[2].to_ascii_lowercase()
+        } else {
+            refreshed += 1;
+            crate::hash(&path)?.to_ascii_lowercase()
+        };
+        kept += 1;
+        body.push_str(&format!("{relative}\t{size}\t{hash}\t{time}\n"));
+        files.push(serde_json::json!({
+            "relative": relative,
+            "size": size,
+            "last_write_filetime": time,
+            "sha256": hash,
+        }));
+    }
+    ensure!(
+        kept > 0,
+        "内容清单没有可用归档 / Manifest has no usable archive"
+    );
+    crate::atomic_write(&manifest, &body)?;
+    if report_path.is_file() {
+        let mut report = read_json_file::<serde_json::Value>(&report_path)?;
+        report["archives"] = serde_json::json!(kept);
+        report["source_files"] = serde_json::Value::Array(files);
+        crate::atomic_write(
+            &report_path,
+            &(serde_json::to_string_pretty(&report)? + "\n"),
+        )?;
+    }
+    Ok((kept, refreshed, dropped))
+}
+
 pub fn prepare_installed(install: &Path, bridge_dir: &Path, check_only: bool) -> Result<usize> {
     fs::create_dir_all(bridge_dir)?;
     let preparer = ContentPreparer(BuildIdentity::bundled()?);
@@ -633,6 +707,20 @@ pub fn ensure_content_prepared(paths: &RuntimePaths, config: &LauncherConfig) ->
         Freshness::Stale(reason)
             if manifest.is_file() && count_manifest_rows(&manifest) > 0 && has_keys =>
         {
+            // The official launcher removes patch archives, which leaves the
+            // prepared manifest stale. Refresh it and the preparation report
+            // from the current install before asking for a private keyring.
+            let (kept, refreshed, dropped) =
+                refresh_installed_content(&paths.game_root, &paths.bridge_dir)?;
+            println!(
+                "已按当前安装刷新内容清单 / Refreshed installed content: kept {kept}, rehashed {refreshed}, dropped {dropped}."
+            );
+            if matches!(
+                check_manifest_freshness(&paths.game_root, &paths.bridge_dir)?,
+                Freshness::Fresh
+            ) {
+                return Ok(());
+            }
             bail!(
                 "游戏归档已变化（{reason}），自动更新清单需要在 config.json 的 keyring_path 中配置私有密钥 catalog JSON。修改后重试，或手动运行 prepare。"
             );

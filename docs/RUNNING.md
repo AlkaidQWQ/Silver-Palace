@@ -73,7 +73,10 @@ entry in `%LOCALAPPDATA%\QyokalaPS\ClientBridge\Logs\*.jsonl`.
 `Start-Private-Client.cmd` now refreshes the manifest before it launches:
 removed archives are dropped and archives whose size or last-write time
 changed are rehashed, so the recorded size, SHA-256 and timestamp describe the
-current install.
+current install. The portable package carries its own copy of the manifest and
+of `Qyokala.ResourcePreparation.json`; its launcher refreshes both when the
+archives changed and no private keyring is configured, and reports
+`内容清单新鲜度 OK` when the manifest matches the install.
 
 ## Logs and interpretation
 

@@ -73,6 +73,27 @@ function Repair-InstalledContent {
     $temporary = $Manifest + '.new'
     [System.IO.File]::WriteAllLines($temporary, $lines)
     Move-Item -LiteralPath $temporary -Destination $Manifest -Force
+    # Keep the preparation report aligned with the manifest so the portable
+    # package does not report a row count mismatch.
+    $report = Join-Path (Split-Path -Parent $Manifest) 'Qyokala.ResourcePreparation.json'
+    if (Test-Path -LiteralPath $report -PathType Leaf) {
+        $document = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+        $entries = @()
+        foreach ($entry in $lines) {
+            if ($entry.StartsWith('#')) { continue }
+            $fields = $entry.Split("`t")
+            if ($fields.Length -lt 4) { continue }
+            $entries += [ordered]@{
+                relative = $fields[0]
+                size = [int64]$fields[1]
+                sha256 = $fields[2]
+                last_write_filetime = [int64]$fields[3]
+            }
+        }
+        $document.archives = $entries.Count
+        $document.source_files = $entries
+        [System.IO.File]::WriteAllText($report, ($document | ConvertTo-Json -Depth 6))
+    }
     Write-Host ('Installed content refreshed: dropped ' + $dropped + ' removed archives, rehashed ' + $refreshed + ' changed archives, kept ' + $kept + '.')
     return $true
 }
