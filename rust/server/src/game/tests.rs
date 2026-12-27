@@ -1108,6 +1108,65 @@ fn progress_event_trigger_and_memoir_list_are_acknowledged() -> Result<()> {
 }
 
 #[test]
+fn follow_channels_and_reward_tiers_are_recorded_once() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    // A channel that is not in the authored table is refused.
+    let invalid = env.reply(
+        "CS_FOLLOW_REPORT_REQ",
+        json!({"follow_ids": [999999i64]}),
+        "SC_FOLLOW_REPORT_RSP",
+    )?;
+    assert_ne!(i(&invalid, "result"), 0, "an unknown channel is refused");
+    let reported = env.reply(
+        "CS_FOLLOW_REPORT_REQ",
+        json!({"follow_ids": [101i64]}),
+        "SC_FOLLOW_REPORT_RSP",
+    )?;
+    assert_eq!(i(&reported, "result"), 0);
+    assert_eq!(numbers(&reported, "follow_ids"), vec![101]);
+    // The reported channel is remembered and returned by the state query.
+    let state = env.reply("CS_FOLLOW_REWARD_REQ", json!({}), "SC_FOLLOW_REWARD_RSP")?;
+    assert_eq!(i(&state, "result"), 0);
+    assert_eq!(numbers(&state, "followed_ids"), vec![101]);
+    assert!(rows(&state, "reward_ids").is_empty());
+    // The first tier needs one followed channel.
+    let early = env.reply(
+        "CS_FOLLOW_REWARD_CLAIM_REQ",
+        json!({"reward_ids": [2i64]}),
+        "SC_FOLLOW_REWARD_CLAIM_RSP",
+    )?;
+    assert_ne!(
+        i(&early, "result"),
+        0,
+        "a tier above the follow count is refused"
+    );
+    let claimed = env.reply(
+        "CS_FOLLOW_REWARD_CLAIM_REQ",
+        json!({"reward_ids": [1i64]}),
+        "SC_FOLLOW_REWARD_CLAIM_RSP",
+    )?;
+    assert_eq!(i(&claimed, "result"), 0);
+    assert_eq!(numbers(&claimed, "reward_ids"), vec![1]);
+    let receipt: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM qy_reward_receipt WHERE role=?1 AND source='follow-reward:1' AND state='granted'",
+        params![role],
+        |r| r.get(0),
+    )?;
+    assert_eq!(receipt, 1, "the tier reward is granted once");
+    // A claimed tier cannot be claimed again.
+    let repeated = env.reply(
+        "CS_FOLLOW_REWARD_CLAIM_REQ",
+        json!({"reward_ids": [1i64]}),
+        "SC_FOLLOW_REWARD_CLAIM_RSP",
+    )?;
+    assert_ne!(i(&repeated, "result"), 0, "a claimed tier stays claimed");
+    let state = env.reply("CS_FOLLOW_REWARD_REQ", json!({}), "SC_FOLLOW_REWARD_RSP")?;
+    assert_eq!(numbers(&state, "reward_ids"), vec![1]);
+    Ok(())
+}
+
+#[test]
 fn collected_object_reports_its_affinity_event() -> Result<()> {
     let mut env = TestGame::new()?;
     let role = env.game.role()?;

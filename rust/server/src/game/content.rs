@@ -167,6 +167,7 @@ impl Content {
             "temporary_characters",
             "collection",
             "npc",
+            "follow",
         ] {
             let file = data.join(format!("content/{name}.json"));
             let bytes = std::fs::read(&file)?;

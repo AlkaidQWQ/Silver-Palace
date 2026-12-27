@@ -30,12 +30,6 @@ impl Game {
         let Some(response) = self.content.contracts["pairs"][name].as_str() else {
             return Ok(None);
         };
-        if name == "CS_FOLLOW_REWARD_REQ" {
-            return Ok(Some(vec![self.r(
-                response,
-                json!({"result":self.catalog().code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?}),
-            )?]));
-        }
         let descriptor = &self.catalog().messages[self
             .catalog()
             .command_type(self.catalog().ids[response])?

@@ -15,6 +15,7 @@ mod economy_operations;
 mod equipment;
 mod events;
 mod features;
+mod follow;
 pub mod gacha;
 mod graphic_guides;
 mod guides;
@@ -308,6 +309,9 @@ impl Game {
             return Ok(replies);
         }
         if let Some(replies) = self.affinity(name, request)? {
+            return Ok(replies);
+        }
+        if let Some(replies) = self.follow(name, request)? {
             return Ok(replies);
         }
         if let Some(replies) = self.gacha(name, request)? {

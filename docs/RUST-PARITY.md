@@ -18,7 +18,7 @@ mechanic or a playable campaign.
 | Quest lifecycle | Accept/activate/reset, reports, monotonic progress, local variables, tracking, bounded pump, rewards, successors and interrupted-encounter checkpoint recovery |
 | Quest actions | All 28 configured operations in quest_action_rules.json, plus client reports and admitted map-arrival types 4/46; missing semantics remain pending |
 | Travel | Map admission/physical level checks, savepoint/teleport permissions, staged spawn, persisted intents, immutable parallel-world entry/return and stale-position rejection |
-| Menus | City Events, sign-in/task activities, Agenda/Abyss read preview, static currency Store/NPC shops, Phase Plan, achievements, Detective Talents |
+| Menus | City Events, sign-in/task activities, Agenda/Abyss read preview, static currency Store/NPC shops, Phase Plan, achievements, Detective Talents, in-app social follow channels and their reward tiers (`follow` content domain, `qy_follow_channel`/`qy_follow_reward`) |
 | Cases/letters | Native clue/evidence ownership, deductions/board stages, publication/backtracking/rewards/video validation; quest-triggered letters/read/reply/costs/reward claims |
 | World collectibles | Static collectible placement (`p_worldcollectobjtable`), per-object collect/destroy via `CS_COLLECTION_GET_LIST` / `CS_COLLECTION_OPERATE`, fixed-drop rewards resolved through `p_droptable_system`, idempotent `qy_collection` state; still-locked objects report ECS_LOCK. Containers (`CollectionDropID`) scatter their authored children: `p_collectiondroptable` groups are rolled by `Weight`, one child template per `GroupID`, and each child is spawned as a server-owned dynamic collectible (identity at or above 1,000,000,000, `qy_collection_dynamic`) announced through `SC_COLLECTION_DATA_NTF` and restored by the list sync. Locked objects unlock through their authored `CollectUnlockType` (`BattleWin` on a cleared encounter, `TaskStepFinish` on a finished quest step, `LockPicking` on `CS_LOCK_PICKING_ACTION_REQ`) and the release is persisted and notified. Templates with neither a `DropID` nor a drop group stay collectable and report FORBIDDEN rather than being consumed for zero reward. Battle- and task-spawned collectibles are still not modelled |
 | Functional NPC positions | `CS_NPC_POS_REQ` (up to 2000 MapIDs) and `CS_NPC_POS_BY_ID_REQ` (up to 200 IDs) serve `p_functionalnpctable` (`P_FunctionalNPCTable`, 273 rows) positions and rotations as scale-100 `Vector3Int` (`npc` content domain); replaces the empty `contracts` stub and `FORBIDDEN` rejection |
@@ -104,8 +104,10 @@ checks that were actually executed.
   cooldown queries return `result = 0` with an empty `cd_monsters` list instead
   of code 100.
 - Existing empty starter contracts (for example monthly-card/lock-picking state)
-  retain their limited scope. Follow-reward claims now return unavailable
-  rather than acknowledging a reward without granting one.
+  retain their limited scope. The in-app social follow rewards are implemented
+  from the authored channel and tier tables: a reported channel is recorded
+  once, a tier is claimable when the player follows at least that many
+  official channels, and the tier reward is granted once through its receipt.
 - The native login extension is source/Lua tested, not deployed in-game.
   Native WebView authentication handoff and both tutorial choices need client tests.
 - Existing single-profile saves need an explicit backed-up import workflow.
