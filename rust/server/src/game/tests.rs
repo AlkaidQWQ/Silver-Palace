@@ -2581,3 +2581,54 @@ fn buff_item_rejects_unauthored_effect_and_replaces_mutex_group() -> Result<()> 
     assert_eq!(ids, vec![120013, 150011], "mutex group buff must replace");
     Ok(())
 }
+#[test]
+fn authored_world_sources_switch_temporary_teams_with_computed_attributes() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute("DELETE FROM offline_quest", [])?;
+    env.game.quest_begin(1, 11002)?;
+    env.game.db()?.execute(
+        "UPDATE offline_quest SET step=11002024,activated=1 WHERE role=?1 AND type=1 AND task=11002",
+        [role],
+    )?;
+    let kind = env
+        .game
+        .content
+        .enum_value("EnmTmpTeamType", "ENM_TMP_TEAM_TYPE_WORLD")?;
+    let reply = env.reply(
+        "CS_SET_TMP_TEAM_REQ",
+        json!({"team_type":kind,"team_src":{"src":1100216u64,"src_ext":1}}),
+        "SC_SET_TMP_TEAM_RSP",
+    )?;
+    assert_eq!(reply["result"], 0, "story source 1100216 must be accepted");
+    let members = reply["cur_team"]["team_data"]["member_data"]
+        .as_array()
+        .context("member list missing")?
+        .clone();
+    assert_eq!(members.len(), 2, "team 16 carries two characters");
+    assert_eq!(members[0]["character_id"], 1002);
+    assert_eq!(members[1]["character_id"], 1006);
+    let ids = members.iter().map(|m| i(m, "inst_id")).collect::<Vec<_>>();
+    let attributes = env.reply(
+        "CS_OUTSIDE_ATTRIB_QUERY",
+        json!({"inst_id":ids}),
+        "SC_OUTSIDE_ATTRIB_QUERY",
+    )?;
+    assert_eq!(attributes["result"], 0);
+    let data = attributes["data"]
+        .as_array()
+        .context("attribute rows missing")?;
+    assert_eq!(data.len(), 2);
+    for row in data {
+        let list = row["attrib_data"]
+            .as_array()
+            .context("attrib_data missing")?;
+        assert!(!list.is_empty(), "a temporary character carries attributes");
+        assert!(
+            list.iter()
+                .any(|a| i(a, "attrib_type") == 101 && i(a, "total_base") > 0),
+            "the computed profile carries the maximum health attribute"
+        );
+    }
+    Ok(())
+}
