@@ -15,13 +15,16 @@ mechanic or a playable campaign.
 | Gacha | Configurable local probabilities/costs/pity, schedule/limits, duplicate conversion, durable overflow, rebates, self-selection, persistent draw history |
 | Character/Motive progression | Character levels/breakthrough, Motive Amplify/refinement/breakthrough/decomposition, slot swaps/locks/skins, talent/constellation and combined attributes |
 | Combat | Native encounter identity/UID/seed, encrypted attribute groups, verified temporary story profiles, result validation and cleanup |
+| Repeatable Dungeons | `CS_DUNGEONS_FULL_DATA`/`ENTER`/`FINISH`/`ENTER_ALREADY`/`CURRENT_DATA`/`REPLAY`/`SELECT_REWARD_REQ`/`SWEEP_REQ`/`GROUP_UNLOCK_REQ` backed by the authored dungeon, type and group tables and `S_DropTable` reward rows: per-dungeon victory counts, day/week completion limits, vitality cost, continuous runs, first-pass drops, sweep and durable group state (`dungeons` domain, `qy_dungeon_*`) |
+| Abyss settlement | `CS_REQ_ABYSS_INFO`/`ENTER`/`PROGRESS_UPDATE`/`FINISH`/`ENTER_ALREADY`/`STAR_AWARD` backed by `abyss` content: sequential layer unlock, per-room finish times, authored target-task time thresholds for layer stars, persistent clears, star totals and one-shot star-tier reward claims (`qy_abyss_*`) |
+| Wanted Poster entry | `CS_ENTER_WANTED` validates the authored entry/poster, records the entry and map session (`qy_wanted_entry`/`qy_wanted_state`), admits the poster map while the session is active, and serves minimal outside/leave/switch data; the Hilbert's Hotel roguelike step gameplay itself is not simulated |
 | Quest lifecycle | Accept/activate/reset, reports, monotonic progress, local variables, tracking, bounded pump, rewards, successors and interrupted-encounter checkpoint recovery |
-| Quest actions | All 28 configured operations in quest_action_rules.json, plus client reports and admitted map-arrival types 4/46; missing semantics remain pending |
+| Quest actions | All 34 configured operations in quest_action_rules.json, plus client reports and admitted map-arrival types 4/46 |
 | Travel | Map admission/physical level checks, savepoint/teleport permissions, staged spawn, persisted intents, immutable parallel-world entry/return and stale-position rejection |
 | Menus | City Events, sign-in/task activities, Agenda/Abyss read preview, static currency Store/NPC shops, Phase Plan, achievements, Detective Talents, in-app social follow channels and their reward tiers (`follow` content domain, `qy_follow_channel`/`qy_follow_reward`) |
 | Cases/letters | Native clue/evidence ownership, deductions/board stages, publication/backtracking/rewards/video validation; quest-triggered letters/read/reply/costs/reward claims |
 | World collectibles | Static collectible placement (`p_worldcollectobjtable`), per-object collect/destroy via `CS_COLLECTION_GET_LIST` / `CS_COLLECTION_OPERATE`, fixed-drop rewards resolved through `p_droptable_system`, idempotent `qy_collection` state; still-locked objects report ECS_LOCK. Containers (`CollectionDropID`) scatter their authored children: `p_collectiondroptable` groups are rolled by `Weight`, one child template per `GroupID`, and each child is spawned as a server-owned dynamic collectible (identity at or above 1,000,000,000, `qy_collection_dynamic`) announced through `SC_COLLECTION_DATA_NTF` and restored by the list sync. Locked objects unlock through their authored `CollectUnlockType` (`BattleWin` on a cleared encounter, `TaskStepFinish` on a finished quest step, `LockPicking` on `CS_LOCK_PICKING_ACTION_REQ`) and the release is persisted and notified. Templates with neither a `DropID` nor a drop group stay collectable and report FORBIDDEN rather than being consumed for zero reward. Battle- and task-spawned collectibles are still not modelled |
-| Functional NPC positions | `CS_NPC_POS_REQ` (up to 2000 MapIDs) and `CS_NPC_POS_BY_ID_REQ` (up to 200 IDs) serve `p_functionalnpctable` (`P_FunctionalNPCTable`, 273 rows) positions and rotations as scale-100 `Vector3Int` (`npc` content domain); replaces the empty `contracts` stub and `FORBIDDEN` rejection |
+| Functional NPC positions | `CS_NPC_POS_REQ` (up to 2000 MapIDs) and `CS_NPC_POS_BY_ID_REQ` (up to 200 IDs) serve the composite `P_FunctionalNPCTable` (`p_functionalnpctable_main` 338 rows, `p_functionalnpctable_qd` 6 rows, `p_functionalnpc_com` 987 rows, `p_functionalnpc_com_qd` 22 rows) as scale-100 `Vector3Int` (`npc` content domain). Main/QD rows carry authored positions; Com rows have no coordinates client-side, so quest-targeted NormalConversationNPCs (`17010100`, `281304001`, `8002`, `8004`) get local positions: `17010100` uses the authored behind-counter task NPC spot `(139826.13, 32873.84)` on the cafe floor `z=32143.16`, the others use their authored `NavNPCID` nav points. Rows without coordinates are not served. Replaces the empty `contracts` stub and `FORBIDDEN` rejection |
 | Affinity memoir & events | Persisted per-role `qy_affinity_memoir` records served by `CS_REQ_AFFINITY_MEMOIR_EVENT_LIST`, marked read via `CS_REQ_AFFINITY_READ_MEMOIR_EVENT` (returns full per-character `read_ids` and syncs `red_point_info.read_memoir_events`), favorited via `CS_REQ_AFFINITY_MEMOIR_FAVORITE`, and pushed via `SC_AFFINITY_MEMOIR_EVENT_ADD_NTF`. Records come from `IsRecord` `p_affinityevent` rules (15, 17, 20-27 excluding types absent from `c_affinityevent`), `SetAsAssistant` (15), and gift `AffinityStageUp` (21); validated against `c_affinityevent` `Titles`/`Contents` and `RecordArgs` with one card per `(char_uid, event_type, param)` local idempotency policy. `CS_REQ_AFFINITY_EVENT` applies `p_affinityevent` `LimitType`/`LimitValue`/`IntArgs` limits and `DailyMaxEventAffinityValue` cap (`qy_affinity_event_limit`, `qy_affinity_event_day`). `CS_REQ_AFFINITY_ASSISTANT` sets/cancels `c_affinityassistantpos` slots and displaces occupants; `CS_REQ_AFFINITY_READ_MEMOIR_PHOTO` marks unlocked photos read; `CS_REQ_AFFINITY_SET_COVER_PHOTO` sets/clears unlocked covers; Souvenir (25) unlocks its `c_affinitymemoir` photo. All three tables are also created by additive v12 profile migration |
 | Other state | Affinity/gifts/quotas, world time/weather, saved/temporary teams, vehicles, graphic/rookie guides, collectibles/profile settings, region/exposure queries |
 | Social/admin | Per-account bot/history/read states, max/grant/unlock/debug quest commands, explicit local practice signal |
@@ -36,9 +39,12 @@ checks that were actually executed.
 
 ## Unavailable or not established
 
-- Quest types absent from configured rules and special lifecycle/travel paths
-  retain pending reasons: types 28, 33 and 43, covering 8 required authored
-  actions in this snapshot. Types 9, 10 and 23 now have validated local rules
+- All configured required quest action types now have local rules. Type 28
+  waits for the persisted dungeon victory count (`qy_dungeon_finish`) to reach
+  its authored parameter, type 33 waits for an entered Wanted Poster entry
+  whose poster uses WantedMode 2 (`qy_wanted_entry`), and type 43 waits for a
+  cleared Abyss layer (`qy_abyss_clear`). These are derived local mappings with
+  `runtime_verified: false`. Types 9, 10 and 23 have validated local rules
   (`grant_case_evidence`, `wait_case_evidence_decrypted`, `wait_world_context`):
   the world-context rule compares the current world through the c_worlddata
   `BelongWorldID` grouping the client uses, and the 207 authored type-23
@@ -106,9 +112,17 @@ checks that were actually executed.
 - Combat registration/attribute exchange does not recover authoritative damage,
   loot tables or official encounter settlement. No invented successful reward
   or forced quest completion is added.
-- Abyss is a metadata/menu preview, without fabricated stars, battle settlement
-  or rewards. Housing placement, patrol spawn rules/coordinates absent from
-  metadata, fiat purchases, timed stock and unknown item effects stay gated.
+- Abyss entry, room progress, layer settlement, stars and star-tier rewards are
+  implemented from authored tables and the client-reported `CS_REQ_ABYSS_FINISH`
+  outcome. The server does not independently verify battle damage or victory;
+  it records the reported room times and computes stars from the authored
+  target-task `CostTime` thresholds. Wanted Poster entry records the entry and
+  admits the hotel map, but the roguelike step/NPC/gem gameplay remains
+  unimplemented. Dungeon rewards use `P_DropTable_System` fixed rows first and
+  fall back to the authored `S_DropTable` rows when only preview rows exist;
+  the 36 dungeons without authored reward rows log `DUNGEON_REWARD_UNAVAILABLE`
+  and grant nothing. Housing placement, patrol spawn rules/coordinates absent
+  from metadata, fiat purchases, timed stock and unknown item effects stay gated.
   Exposure monster-list replies omit `NPCGroupIDList` entries that have no
   authored `p_npcgroupenterbattle` rule so subregion caches succeed, and patrol
   cooldown queries return `result = 0` with an empty `cd_monsters` list instead
@@ -133,7 +147,7 @@ changing it. No official game files are modified by the backend migration.
 | Screenshot tile | Rust scope |
 | --- | --- |
 | City Events | Local availability, sign-in and supported task-activity rewards |
-| Agenda | Abyss metadata/layers and legacy dungeon reads; challenge mechanics remain unavailable |
+| Agenda | Abyss info/entry/progress/finish/star awards and repeatable dungeon full data/entry/finish/sweep; roguelike Wanted Poster step gameplay remains unavailable |
 | Characters | Ownership, growth, equipment, Motives, costumes, talent and constellation state |
 | Partners | Saved/active team membership, names and team selection |
 | City Affairs | Existing empty intel-center initialization; no invented income/progression |

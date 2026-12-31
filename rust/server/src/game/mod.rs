@@ -1,4 +1,5 @@
 mod administration;
+mod abyss;
 mod affinity;
 mod affinity_interaction;
 pub mod attributes;
@@ -11,6 +12,7 @@ mod clock;
 mod collectibles;
 mod collection;
 pub mod content;
+mod dungeons;
 mod economy;
 mod economy_operations;
 mod equipment;
@@ -39,6 +41,7 @@ mod tests;
 mod traits;
 mod travel;
 mod vehicles;
+mod wanted;
 mod world;
 mod world_skills;
 use crate::{
@@ -253,6 +256,15 @@ impl Game {
             return Ok(replies);
         }
         if let Some(replies) = self.events(name, request)? {
+            return Ok(replies);
+        }
+        if let Some(replies) = self.dungeons(name, request)? {
+            return Ok(replies);
+        }
+        if let Some(replies) = self.abyss(name, request)? {
+            return Ok(replies);
+        }
+        if let Some(replies) = self.wanted(name, request)? {
             return Ok(replies);
         }
         if let Some(replies) = self.economy(name, request)? {

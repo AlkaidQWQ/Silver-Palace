@@ -507,7 +507,10 @@ impl Game {
         if query(self.db()?,"SELECT progress FROM offline_quest_action WHERE role=?1 AND type=?2 AND task=?3 AND action=?4",params![self.role()?,kind,task,id])?.first().is_some_and(|r|i(r,"progress")>=1){return Ok(false)}
         // A world-context action is judged by the world it names, not by the
         // map column the author wrote for the surrounding step.
-        let world_gate = i(a, "server_target_type") == 23 || self.matches_world(a);
+        // Subsystem progress waits are global state checks, so the authored
+        // MapID column is not a location gate for them.
+        let world_gate = matches!(i(a, "server_target_type"), 23 | 28 | 33 | 43)
+            || self.matches_world(a);
         if !world_gate {
             return Ok(false);
         }
@@ -558,6 +561,9 @@ if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)
                 "wait_book_read"=>{let item=positive(p(1))?;check(self.content.table("collectibles","c_collectionbookcontenttable").iter().any(|r|i(r,"ItemID")==item),"Authored collection book unavailable")?;!query(self.db()?,"SELECT 1 AS present FROM qy_book_read WHERE role=?1 AND item=?2",params![self.role()?,item])?.is_empty()},
                 "wait_guide_complete"=>{let guide=positive(p(1))?;check(self.content.guide_steps.contains_key(&guide),"Authored guide unavailable")?;!query(self.db()?,"SELECT 1 AS present FROM qy_guide_state WHERE role=?1 AND guide=?2 AND completed=1",params![self.role()?,guide])?.is_empty()},
                 "wait_shop_purchase"=>{let shop=positive(p(1))?;check(self.shop_has_goods(shop),"Authored shop unavailable")?;self.shop_purchased(shop)?},
+                "wait_dungeon_victory"=>{let dungeon=positive(p(1))?;let count=positive(p(2))?;check(self.content.row("dungeons","p_repeatabledungeonstable",dungeon).is_some(),"Authored dungeon unavailable")?;self.dungeon_finish_count(dungeon)?>=count},
+                "wait_wanted_entry"=>{check(p(1).is_empty()||p(1)=="0","Authored wanted filter unavailable")?;check(p(2).is_empty()||p(2)=="0","Authored wanted filter unavailable")?;self.wanted_mode_two_entered()?},
+                "wait_abyss_victory"=>{check(p(1).is_empty()||p(1)=="0","Authored abyss filter unavailable")?;self.abyss_has_victory()?},
                 "activate_quest"=>{let child=positive(p(1))?;let child_kind=positive(p(2))?;let visibility=nonnegative(p(3))?;check(visibility<=1,"Authored quest activation flag invalid")?;check((child_kind,child)!=(kind,task)&&self.content.tasks.contains_key(&(child_kind,child)),"Invalid authored activation quest")?;if !applied&&self.quest(child_kind,child)?.is_none(){notifications.push(self.quest_notification(self.quest_begin(child_kind,child)?,"ETASK_ACTION_UPDATE_TYPE_NEW")?);}effect=true;true},
                 _=>{return Err(RuleViolation(format!("Rust dependency for quest operation {op} is still pending")).into())}
             };

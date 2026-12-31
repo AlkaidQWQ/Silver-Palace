@@ -1,0 +1,17 @@
+{
+  "client_sha256": "a100d60c3fd46452060778bcb6931c290382a3a83080717ee4e717eebcda0b45",
+  "wanted_sha256": "23adaad1678f832855977c76bc9b021645fc346761aef4af1917e1f2d3393881",
+  "scope": "Build-matched Wanted Poster (Hilbert's Hotel) entry and poster definitions from P_WantedPosterEntryTable and P_WantedPosterTable; the roguelike step schedule is not modelled.",
+  "sources": [
+    {
+      "table": "p_wantedposterentrytable",
+      "rows": 16,
+      "source_json_sha256": "d45c5578687faf15527486dbd7ed55e9c46a782320fd79921970affef8dcca3c"
+    },
+    {
+      "table": "p_wantedpostertable",
+      "rows": 3,
+      "source_json_sha256": "ff3e4f45ab194c164bd0ccd35778d39a1e60ded2eb002040705cd437027c6dc5"
+    }
+  ]
+}

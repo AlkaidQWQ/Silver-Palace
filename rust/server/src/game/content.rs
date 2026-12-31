@@ -168,6 +168,9 @@ impl Content {
             "collection",
             "npc",
             "follow",
+            "dungeons",
+            "abyss",
+            "wanted",
         ] {
             let file = data.join(format!("content/{name}.json"));
             let bytes = std::fs::read(&file)?;

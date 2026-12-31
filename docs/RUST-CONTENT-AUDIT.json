@@ -159,7 +159,7 @@
       "type": 51
     },
     {
-      "evidence": "The sole authored row (1100304000, task 11003 step 11003040 'order at the counter') names shop 202, which p_shoptable marks Type 1 (Buff) with goods groups 1 and 4. Those groups exist only in p_shopbufftable (20100001-3, 20200001-3; items 21207001-3/21207010-12). The client's BuffShop UI queries CS_SHOP_GOODS / CS_SHOP_BUY, and a successful purchase persists qy_shop_purchase for the goods id. The action completes once any shop-202 goods row is recorded as purchased. The satiety/buff side effect of the auto-use items is not modelled; ElapsedTime!=0 buff shops stay gated.",
+      "evidence": "The sole authored row (1100304000, task 11003 step 11003040 'order at the counter') names shop 202, which p_shoptable marks Type 1 (Buff) with goods groups 1 and 4. Those groups exist only in p_shopbufftable (20100001-3, 20200001-3; items 21207001-3/21207010-12). The client's BuffShop UI queries CS_SHOP_GOODS / CS_SHOP_BUY, and a successful purchase persists qy_shop_purchase for the goods id. The action completes once any shop-202 goods row is recorded as purchased. The purchased buff items apply their authored outside buffs on grant because the client has no use button for them. ElapsedTime!=0 buff shops stay gated.",
       "operation": "wait_shop_purchase",
       "runtime_verified": false,
       "type": 52
@@ -193,6 +193,24 @@
       "operation": "wait_world_context",
       "runtime_verified": false,
       "type": 23
+    },
+    {
+      "evidence": "The six authored rows reference P_RepeatableDungeonsTable 207004-207009 (WorldLevelBoss group 20700) with required completion count 1. CS_DUNGEONS_ENTER/FINISH persist per-dungeon victory counts in qy_dungeon_finish; the wait is satisfied once the recorded victory count reaches the authored parameter.",
+      "operation": "wait_dungeon_victory",
+      "runtime_verified": false,
+      "type": 28
+    },
+    {
+      "evidence": "The authored row's zero parameters select no filter; the client enters Hilbert's Hotel through CS_ENTER_WANTED with a P_WantedPosterEntryTable id whose P_WantedPosterTable row uses WantedMode 2. The server records the entered entry in qy_wanted_entry and completes once an entered entry references a WantedMode 2 poster. Full roguelike step gameplay remains outside this wait.",
+      "operation": "wait_wanted_entry",
+      "runtime_verified": false,
+      "type": 33
+    },
+    {
+      "evidence": "The authored row's zero parameter selects no filter; the client binds completion to CS_REQ_ABYSS_FINISH with is_win after a thought experiment. The server records cleared layers in qy_abyss_clear from CS_REQ_ABYSS_FINISH and completes once any layer is passed.",
+      "operation": "wait_abyss_victory",
+      "runtime_verified": false,
+      "type": 43
     }
   ],
   "item_count": 3485,
@@ -202,35 +220,7 @@
   },
   "loadable_map_count": 76,
   "pending_failure_condition_types": [],
-  "pending_quest_types": [
-    {
-      "authored_actions": 6,
-      "evidence": {
-        "next_evidence": "Authored dungeon entry and completion handling with a server-recorded finish count, plus an official packet trace.",
-        "reason": "The six parameters resolve to p_repeatabledungeonstable rows of the WorldLevelBoss group 20700 and the second parameter is 1, but the server has no dungeon entry or completion count, so a completion cannot be observed without trusting an unverified client victory report.",
-        "type": 28
-      },
-      "type": 28
-    },
-    {
-      "authored_actions": 1,
-      "evidence": {
-        "next_evidence": "Authored wanted-poster entry handling with the recorded entry identity, plus an official packet trace for action 4100600100.",
-        "reason": "The only authored row describes entering Hilbert's Hotel, which the client reaches through CS_ENTER_WANTED with a p_wantedposterentrytable entry whose poster uses WantedMode 2, but no wanted-poster entry or completion state exists server-side and the two zero parameters cannot be resolved into a filter.",
-        "type": 33
-      },
-      "type": 33
-    },
-    {
-      "authored_actions": 1,
-      "evidence": {
-        "next_evidence": "Authored Abyss entry and settlement handling with a server-recorded result, plus an official packet trace for action 4100800200.",
-        "reason": "The only authored row describes completing one thought experiment, which the client binds to the Abyss system (CS_REQ_ABYSS_FINISH with is_win), but the server has no Abyss entry or settlement state and no authoritative battle result, so a success cannot be recorded.",
-        "type": 43
-      },
-      "type": 43
-    }
-  ],
+  "pending_quest_types": [],
   "pending_unreferenced_action_types": [],
   "scope": "source-and-content-audit-not-live-gameplay",
   "special_quest_operations": {

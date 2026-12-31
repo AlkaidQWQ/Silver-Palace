@@ -1289,7 +1289,7 @@ fn functional_npc_positions_serve_map_and_id_queries_in_fixed_point() -> Result<
     let object = env
         .game
         .content
-        .row("npc", "p_functionalnpctable", 1101)
+        .row("npc", "p_functionalnpctable_main", 1101)
         .context("NPC 1101 missing")?;
     let map_id = i(object, "MapID");
     let id = i(object, "ID");
@@ -1311,14 +1311,19 @@ fn functional_npc_positions_serve_map_and_id_queries_in_fixed_point() -> Result<
     assert_eq!(i(&npcs[0]["rot"], "y"), 4500);
     assert_eq!(i(&npcs[0]["rot"], "z"), 0);
 
-    let expected_map_ids: HashSet<i64> = env
-        .game
-        .content
-        .table("npc", "p_functionalnpctable")
-        .iter()
-        .filter(|r| i(r, "MapID") == map_id)
-        .map(|r| i(r, "ID"))
-        .collect();
+    let expected_map_ids: HashSet<i64> = [
+        "p_functionalnpctable_main",
+        "p_functionalnpctable_qd",
+        "p_functionalnpc_com",
+        "p_functionalnpc_com_qd",
+    ]
+    .into_iter()
+    .flat_map(|table| env.game.content.table("npc", table))
+    .filter(|r| {
+        i(r, "MapID") == map_id && r.get("Position").is_some() && r.get("Rotation").is_some()
+    })
+    .map(|r| i(r, "ID"))
+    .collect();
     assert!(expected_map_ids.len() > 1);
     let by_map = env.reply(
         "CS_NPC_POS_REQ",
@@ -1333,6 +1338,24 @@ fn functional_npc_positions_serve_map_and_id_queries_in_fixed_point() -> Result<
             .iter()
             .all(|n| expected_map_ids.contains(&i(n, "id")))
     );
+
+    // The cafe-ordering NormalConversationNPC lives in the Com composite table,
+    // which carries no coordinates client-side and relies on this response.
+    let cafe = env.reply(
+        "CS_NPC_POS_BY_ID_REQ",
+        json!({"npc_ids": [17010100i64]}),
+        "SC_NPC_POS_BY_ID_RES",
+    )?;
+    assert_eq!(i(&cafe, "result"), 0);
+    let cafe_npcs = rows(&cafe, "npcs");
+    assert_eq!(cafe_npcs.len(), 1);
+    assert_eq!(i(&cafe_npcs[0], "id"), 17010100);
+    assert_eq!(i(&cafe_npcs[0]["pos"], "x"), 13_982_613);
+    assert_eq!(i(&cafe_npcs[0]["pos"], "y"), 3_287_384);
+    assert_eq!(i(&cafe_npcs[0]["pos"], "z"), 3_214_316);
+    assert_eq!(i(&cafe_npcs[0]["rot"], "x"), 0);
+    assert_eq!(i(&cafe_npcs[0]["rot"], "y"), 18_000);
+    assert_eq!(i(&cafe_npcs[0]["rot"], "z"), 0);
 
     let too_many = env.reply(
         "CS_NPC_POS_BY_ID_REQ",
@@ -2630,5 +2653,366 @@ fn authored_world_sources_switch_temporary_teams_with_computed_attributes() -> R
             "the computed profile carries the maximum health attribute"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn dungeon_entry_finish_records_victory_rewards_and_satisfies_type_28() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute("DELETE FROM offline_quest", [])?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,31100,31100007,1,0)",
+        [role],
+    )?;
+
+    let full = env.reply("CS_DUNGEONS_FULL_DATA", json!({}), "SC_DUNGEONS_FULL_DATA")?;
+    assert_eq!(i(&full, "result"), 0);
+    let groups = rows(&full["data"]["group_state_data"], "list");
+    assert!(
+        groups
+            .iter()
+            .any(|g| i(g, "dungeons_group_id") == 20700 && i(g, "state") == 2),
+        "the hidden world-level boss group is open"
+    );
+
+    let not_first = env.reply(
+        "CS_DUNGEONS_SWEEP_REQ",
+        json!({"dungeons_id":207004u64,"count":1}),
+        "SC_DUNGEONS_SWEEP_RSP",
+    )?;
+    assert_eq!(
+        i(&not_first, "result"),
+        i64::from(env.game.catalog().code("ENM_TEXT_DUNGEONS_SWEEP_NOT_FIRST_PASS")?)
+    );
+
+    let entered = env.reply(
+        "CS_DUNGEONS_ENTER",
+        json!({"dungeons_id":207004u64,"reward_select_drop_id":606001,"continuous_times":1}),
+        "SC_DUNGEONS_ENTER",
+    )?;
+    assert_eq!(i(&entered, "result"), 0);
+    assert_eq!(i(&entered, "continuous_times"), 1);
+    let mat_before = query(
+        env.game.db()?,
+        "SELECT count FROM offline_inventory WHERE role=?1 AND item=11201003",
+        [role],
+    )?;
+
+    let finished = env.reply(
+        "CS_DUNGEONS_FINISH",
+        json!({"dungeons_id":207004u64,"victory":true}),
+        "SC_DUNGEONS_FINISH",
+    )?;
+    assert_eq!(i(&finished, "result"), 0);
+    assert!(!rows(&finished, "reward_list").is_empty());
+    let counts = query(
+        env.game.db()?,
+        "SELECT count FROM qy_dungeon_finish WHERE role=?1 AND dungeon=207004",
+        [role],
+    )?;
+    assert_eq!(i(&counts[0], "count"), 1);
+    let active = query(
+        env.game.db()?,
+        "SELECT * FROM qy_dungeon_active WHERE role=?1",
+        [role],
+    )?;
+    assert!(active.is_empty());
+    let step = query(
+        env.game.db()?,
+        "SELECT finished FROM offline_quest WHERE role=?1 AND type=1 AND task=31100",
+        [role],
+    )?;
+    assert_eq!(
+        i(&step[0], "finished"),
+        1,
+        "the type-28 wait advances and finishes the last authored step"
+    );
+    let mat_after = query(
+        env.game.db()?,
+        "SELECT count FROM offline_inventory WHERE role=?1 AND item=11201003",
+        [role],
+    )?;
+    assert!(i(&mat_after[0], "count") > i(&mat_before[0], "count"));
+
+    let swept = env.reply(
+        "CS_DUNGEONS_SWEEP_REQ",
+        json!({"dungeons_id":207004u64,"count":1}),
+        "SC_DUNGEONS_SWEEP_RSP",
+    )?;
+    assert_eq!(i(&swept, "result"), 0);
+    assert!(!rows(&swept, "reward_list").is_empty());
+    let counts = query(
+        env.game.db()?,
+        "SELECT count FROM qy_dungeon_finish WHERE role=?1 AND dungeon=207004",
+        [role],
+    )?;
+    assert_eq!(i(&counts[0], "count"), 2);
+
+    let repeated = env.reply(
+        "CS_DUNGEONS_ENTER",
+        json!({"dungeons_id":207004u64,"reward_select_drop_id":606001,"continuous_times":1}),
+        "SC_DUNGEONS_ENTER",
+    )?;
+    assert_eq!(i(&repeated, "result"), 0);
+    let finished = env.reply(
+        "CS_DUNGEONS_FINISH",
+        json!({"dungeons_id":207004u64,"victory":true}),
+        "SC_DUNGEONS_FINISH",
+    )?;
+    assert_eq!(i(&finished, "result"), 0);
+    let stray = env.reply(
+        "CS_DUNGEONS_FINISH",
+        json!({"dungeons_id":207004u64,"victory":true}),
+        "SC_DUNGEONS_FINISH",
+    )?;
+    assert_eq!(
+        i(&stray, "result"),
+        i64::from(env.game.catalog().code("ENM_TEXT_DUNGEONS_NOT_IN")?)
+    );
+
+    // A vitality-cost dungeon needs stamina; the authored cost is charged on entry.
+    let no_stamina = env.reply(
+        "CS_DUNGEONS_ENTER",
+        json!({"dungeons_id":201011u64,"reward_select_drop_id":332101,"continuous_times":1}),
+        "SC_DUNGEONS_ENTER",
+    )?;
+    assert_eq!(
+        i(&no_stamina, "result"),
+        i64::from(env.game.catalog().code("ENM_TEXT_STAMINA_NOT_ENOUGH")?)
+    );
+    env.game.db()?.execute(
+        "INSERT INTO qy_energy(role,stamina,anchor) VALUES(?1,30,?2) ON CONFLICT(role) DO UPDATE SET stamina=30,anchor=excluded.anchor",
+        params![role, crate::now() as i64],
+    )?;
+    let paid = env.reply(
+        "CS_DUNGEONS_ENTER",
+        json!({"dungeons_id":201011u64,"reward_select_drop_id":332101,"continuous_times":1}),
+        "SC_DUNGEONS_ENTER",
+    )?;
+    assert_eq!(i(&paid, "result"), 0, "stamina is enough after seeding");
+    let stamina: i64 = env
+        .game
+        .db()?
+        .query_row("SELECT stamina FROM qy_energy WHERE role=?1", [role], |r| r.get(0))?;
+    assert_eq!(stamina, 0, "VitalityCost 30 was deducted");
+    let paid_finish = env.reply(
+        "CS_DUNGEONS_FINISH",
+        json!({"dungeons_id":201011u64,"victory":true}),
+        "SC_DUNGEONS_FINISH",
+    )?;
+    assert_eq!(i(&paid_finish, "result"), 0);
+    Ok(())
+}
+
+#[test]
+fn wanted_poster_entry_records_hotel_and_satisfies_type_33() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute("DELETE FROM offline_quest", [])?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,41006,41006001,1,0)",
+        [role],
+    )?;
+
+    let outside = env.reply(
+        "CS_WANTED_OUTSIDE_DATA",
+        json!({"group_id":1}),
+        "SC_WANTED_OUTSIDE_DATA",
+    )?;
+    assert_eq!(i(&outside, "result"), 0);
+    let types = rows(&outside, "wanted_types");
+    assert_eq!(types.len(), 3);
+    assert!(
+        types
+            .iter()
+            .all(|t| !rows(t, "wanted_list").is_empty() && i(t, "type_id") >= 101)
+    );
+
+    let entered = env.reply(
+        "CS_ENTER_WANTED",
+        json!({"id":10101,"character_ids":[]}),
+        "SC_ENTER_WANTED",
+    )?;
+    assert_eq!(i(&entered, "result"), 0);
+    let state = query(
+        env.game.db()?,
+        "SELECT entry,poster,map FROM qy_wanted_state WHERE role=?1",
+        [role],
+    )?;
+    assert_eq!(i(&state[0], "entry"), 10101);
+    assert_eq!(i(&state[0], "poster"), 101);
+    assert_eq!(i(&state[0], "map"), 232001001001);
+    let progress = query(
+        env.game.db()?,
+        "SELECT progress FROM offline_quest_action WHERE role=?1 AND type=1 AND task=41006 AND action=4100600100",
+        [role],
+    )?;
+    assert_eq!(i(&progress[0], "progress"), 1);
+    let step = query(
+        env.game.db()?,
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=41006",
+        [role],
+    )?;
+    assert_ne!(i(&step[0], "step"), 41006001);
+
+    let inside = env.reply("CS_WANTED_INSIDE_DATA", json!({}), "SC_WANTED_INSIDE_DATA")?;
+    assert_eq!(i(&inside, "result"), 0);
+    assert_eq!(i(&inside, "wanted_id"), 10101);
+
+    let target = json!({"role_id":role,"map_id":232001001001u64});
+    let enter_map = env.reply("CS_ENTER_MAP", target.clone(), "SC_ENTER_MAP")?;
+    assert_eq!(i(&enter_map, "result"), 0, "an entered poster map is admitted");
+    let finish_map = env.reply("CS_FIN_ENTER_MAP", target, "SC_FIN_ENTER_MAP")?;
+    assert_eq!(i(&finish_map, "result"), 0);
+    let back = json!({"role_id":role,"map_id":100001001001u64});
+    let return_map = env.reply("CS_ENTER_MAP", back.clone(), "SC_ENTER_MAP")?;
+    assert_eq!(i(&return_map, "result"), 0, "leaving the hotel map is allowed");
+    env.reply("CS_FIN_ENTER_MAP", back, "SC_FIN_ENTER_MAP")?;
+
+    let left = env.reply(
+        "CS_WANTED_LEAVE",
+        json!({"wanted_id":10101}),
+        "SC_WANTED_LEAVE",
+    )?;
+    assert_eq!(i(&left, "result"), 0);
+    let state = query(
+        env.game.db()?,
+        "SELECT * FROM qy_wanted_state WHERE role=?1",
+        [role],
+    )?;
+    assert!(state.is_empty());
+    Ok(())
+}
+
+#[test]
+fn abyss_challenge_finish_stars_rewards_and_satisfies_type_43() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute("DELETE FROM offline_quest", [])?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,41008,41008002,1,0)",
+        [role],
+    )?;
+
+    let info = env.reply("CS_REQ_ABYSS_INFO", json!({}), "SC_RES_ABYSS_INFO")?;
+    assert_eq!(i(&info, "result"), 0);
+    let abysses = rows(&info["abyss_data"], "abyss_list");
+    assert_eq!(abysses.len(), 3);
+    let layers = rows(&abysses[0], "layer_list");
+    assert!(!layers.is_empty());
+    assert!(rows(&abysses[0], "layer_list").iter().all(|l| i(l, "star") == 0));
+
+    let locked = env.reply(
+        "CS_REQ_ABYSS_ENTER",
+        json!({"abyss_id":1000,"layer":2,"room":1}),
+        "SC_RES_ABYSS_ENTER",
+    )?;
+    assert_eq!(
+        i(&locked, "result"),
+        i64::from(env.game.catalog().code("ENM_TEXT_ABYSS_LAYER_NOT_UNLOCKED")?)
+    );
+    let entered = env.reply(
+        "CS_REQ_ABYSS_ENTER",
+        json!({"abyss_id":1000,"layer":1,"room":1}),
+        "SC_RES_ABYSS_ENTER",
+    )?;
+    assert_eq!(i(&entered, "result"), 0);
+
+    let abyss_map = json!({"role_id":role,"map_id":203001001001u64});
+    let enter_map = env.reply("CS_ENTER_MAP", abyss_map.clone(), "SC_ENTER_MAP")?;
+    assert_eq!(i(&enter_map, "result"), 0, "an active abyss map is admitted");
+    env.reply("CS_FIN_ENTER_MAP", abyss_map, "SC_FIN_ENTER_MAP")?;
+
+    let progress = env.reply(
+        "CS_REQ_ABYSS_PROGRESS_UPDATE",
+        json!({"abyss_id":1000,"layer":1,"room":1,"finish_time":50000u64}),
+        "SC_RES_ABYSS_PROGRESS_UPDATE",
+    )?;
+    assert_eq!(i(&progress, "result"), 0);
+    assert!(i(&progress, "play_id") > 0);
+
+    let finished = env.reply(
+        "CS_REQ_ABYSS_FINISH",
+        json!({"abyss_id":1000,"task_finish":[100101,100102,100103],"finish_reason":0,"is_win":true}),
+        "SC_RES_ABYSS_FINISH",
+    )?;
+    assert_eq!(i(&finished, "result"), 0);
+    assert_eq!(i(&finished, "cur_star"), 3, "50s clears all three authored thresholds");
+    assert_eq!(i(&finished, "layer_star"), 3);
+    assert_eq!(i(&finished, "abyss_star"), 3);
+    let clears = query(
+        env.game.db()?,
+        "SELECT star,passed FROM qy_abyss_clear WHERE role=?1 AND abyss=1000 AND layer=1",
+        [role],
+    )?;
+    assert_eq!(i(&clears[0], "star"), 3);
+    assert_eq!(i(&clears[0], "passed"), 1);
+    assert!(
+        query(
+            env.game.db()?,
+            "SELECT * FROM qy_abyss_active WHERE role=?1",
+            [role]
+        )?
+        .is_empty()
+    );
+    let progress = query(
+        env.game.db()?,
+        "SELECT progress FROM offline_quest_action WHERE role=?1 AND type=1 AND task=41008 AND action=4100800200",
+        [role],
+    )?;
+    assert_eq!(i(&progress[0], "progress"), 1);
+    let step = query(
+        env.game.db()?,
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=41008",
+        [role],
+    )?;
+    assert_eq!(i(&step[0], "step"), 41008003);
+
+    let coins_before = query(
+        env.game.db()?,
+        "SELECT amount FROM qy_wallet WHERE role=?1 AND type=1",
+        [role],
+    )?;
+    let claimed = env.reply(
+        "CS_REQ_ABYSS_STAR_AWARD",
+        json!({"abyss_id":1000}),
+        "SC_RES_ABYSS_STAR_AWARD",
+    )?;
+    assert_eq!(i(&claimed, "result"), 0);
+    assert_eq!(i(&claimed, "star_count"), 3);
+    assert!(!rows(&claimed, "award_list").is_empty());
+    let coins_after = query(
+        env.game.db()?,
+        "SELECT amount FROM qy_wallet WHERE role=?1 AND type=1",
+        [role],
+    )?;
+    assert!(i(&coins_after[0], "amount") > i(&coins_before[0], "amount"));
+    let again = env.reply(
+        "CS_REQ_ABYSS_STAR_AWARD",
+        json!({"abyss_id":1000}),
+        "SC_RES_ABYSS_STAR_AWARD",
+    )?;
+    assert_eq!(
+        i(&again, "result"),
+        i64::from(env.game.catalog().code("ENM_TEXT_ABYSS_STAR_AWARD_ALL")?)
+    );
+
+    let back = json!({"role_id":role,"map_id":100001001001u64});
+    let return_map = env.reply("CS_ENTER_MAP", back.clone(), "SC_ENTER_MAP")?;
+    assert_eq!(i(&return_map, "result"), 0, "leaving the abyss map is allowed");
+    env.reply("CS_FIN_ENTER_MAP", back, "SC_FIN_ENTER_MAP")?;
+    let progress = query(
+        env.game.db()?,
+        "SELECT progress FROM offline_quest_action WHERE role=?1 AND type=1 AND task=41008 AND action=4100800300",
+        [role],
+    )?;
+    assert_eq!(i(&progress[0], "progress"), 1);
+    let step = query(
+        env.game.db()?,
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=41008",
+        [role],
+    )?;
+    assert_eq!(i(&step[0], "step"), 41008005);
     Ok(())
 }

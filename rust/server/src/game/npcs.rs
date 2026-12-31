@@ -2,8 +2,16 @@ use super::economy::numbers;
 use super::*;
 
 // Functional NPC coordinates are server-authoritative in cs_npc.proto: clients
-// load `P_FunctionalNPCTable` metadata and ask for positions by MapID or NPC ID.
+// load the composite `P_FunctionalNPCTable` metadata and ask for positions by
+// MapID or NPC ID. The composite is assembled from these four authored tables.
 // Vector3Int uses fixed-point scale 100 (client divides by 100 to rebuild FVector/FRotator).
+const COMPOSITE_TABLES: [&str; 4] = [
+    "p_functionalnpctable_main",
+    "p_functionalnpctable_qd",
+    "p_functionalnpc_com",
+    "p_functionalnpc_com_qd",
+];
+
 fn fixed_component(item: &Value) -> Option<i64> {
     let raw = item
         .as_f64()
@@ -28,6 +36,12 @@ fn fixed_vector(value: &Value) -> Option<Value> {
 }
 
 impl Game {
+    fn functional_npc_rows(&self) -> impl Iterator<Item = &Value> + '_ {
+        COMPOSITE_TABLES
+            .iter()
+            .flat_map(|name| self.content.table("npc", name).iter())
+    }
+
     fn npc_pos_item(&self, object: &Value) -> Option<Value> {
         let pos = fixed_vector(object.get("Position")?)?;
         let rot = fixed_vector(object.get("Rotation")?)?;
@@ -46,7 +60,6 @@ impl Game {
     }
 
     pub(super) fn npcs(&self, name: &str, r: &Value) -> Result<Option<Vec<Envelope>>> {
-        let table = || self.content.table("npc", "p_functionalnpctable");
         match name {
             "CS_NPC_POS_REQ" => {
                 let maps = numbers(r, "map_ids");
@@ -58,8 +71,8 @@ impl Game {
                     )?]));
                 }
                 let map_set: HashSet<i64> = maps.into_iter().collect();
-                let npcs = table()
-                    .iter()
+                let npcs = self
+                    .functional_npc_rows()
                     .filter(|object| map_set.contains(&i(object, "MapID")))
                     .filter_map(|object| self.npc_pos_item(object))
                     .collect();
@@ -79,8 +92,8 @@ impl Game {
                     )?]));
                 }
                 let id_set: HashSet<i64> = ids.into_iter().collect();
-                let npcs = table()
-                    .iter()
+                let npcs = self
+                    .functional_npc_rows()
                     .filter(|object| id_set.contains(&i(object, "ID")))
                     .filter_map(|object| self.npc_pos_item(object))
                     .collect();

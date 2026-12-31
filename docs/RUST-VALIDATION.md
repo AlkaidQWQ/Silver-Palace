@@ -11,8 +11,9 @@
 > (treasure chests) now serve `CS_COLLECTION_GET_LIST` / `CS_COLLECTION_OPERATE`
 > and grant their `p_droptable_system` fixed drops with idempotent `qy_collection`
 > state. DropID-less container collects are rejected without consuming the
-> object. `CS_NPC_POS_REQ` and `CS_NPC_POS_BY_ID_REQ` serve authored
-> `p_functionalnpctable` positions at scale-100 fixed point (`npc` domain).
+> object. `CS_NPC_POS_REQ` and `CS_NPC_POS_BY_ID_REQ` serve the composite
+> `P_FunctionalNPCTable` (main/qd/com/com_qd) at scale-100 fixed point, with
+> local nav-point positions for quest-targeted Com NPCs (`npc` domain).
 > Affinity memoir now persists `qy_affinity_memoir` records with list/read/
 > favorite protocols and `SC_AFFINITY_MEMOIR_EVENT_ADD_NTF`, and implements
 > `CS_REQ_AFFINITY_EVENT` (authored `p_affinityevent` limits and daily cap),

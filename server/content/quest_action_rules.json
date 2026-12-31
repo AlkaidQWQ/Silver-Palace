@@ -191,23 +191,25 @@
       "operation": "wait_world_context",
       "evidence": "Authored parameters are world identities (100 main city, 212/234/262/277/401/402 parallel or story worlds). The client compares the current world through the c_worlddata BelongWorldID grouping (SM_Common_WorldRegion:GetWorldBelong), so the local wait compares the same normalized world identity instead of the raw map column. 207 of the 219 authored rows are step fail conditions that roll a step back to its authored rollback_step_when_fail; the 33 rows whose second parameter selects an unrecovered mode stay unevaluated.",
       "runtime_verified": false
-    }
-  ],
-  "pending_rules": [
+    },
     {
       "type": 28,
-      "reason": "The six parameters resolve to p_repeatabledungeonstable rows of the WorldLevelBoss group 20700 and the second parameter is 1, but the server has no dungeon entry or completion count, so a completion cannot be observed without trusting an unverified client victory report.",
-      "next_evidence": "Authored dungeon entry and completion handling with a server-recorded finish count, plus an official packet trace."
+      "operation": "wait_dungeon_victory",
+      "evidence": "The six authored rows reference P_RepeatableDungeonsTable 207004-207009 (WorldLevelBoss group 20700) with required completion count 1. CS_DUNGEONS_ENTER/FINISH persist per-dungeon victory counts in qy_dungeon_finish; the wait is satisfied once the recorded victory count reaches the authored parameter.",
+      "runtime_verified": false
     },
     {
       "type": 33,
-      "reason": "The only authored row describes entering Hilbert's Hotel, which the client reaches through CS_ENTER_WANTED with a p_wantedposterentrytable entry whose poster uses WantedMode 2, but no wanted-poster entry or completion state exists server-side and the two zero parameters cannot be resolved into a filter.",
-      "next_evidence": "Authored wanted-poster entry handling with the recorded entry identity, plus an official packet trace for action 4100600100."
+      "operation": "wait_wanted_entry",
+      "evidence": "The authored row's zero parameters select no filter; the client enters Hilbert's Hotel through CS_ENTER_WANTED with a P_WantedPosterEntryTable id whose P_WantedPosterTable row uses WantedMode 2. The server records the entered entry in qy_wanted_entry and completes once an entered entry references a WantedMode 2 poster. Full roguelike step gameplay remains outside this wait.",
+      "runtime_verified": false
     },
     {
       "type": 43,
-      "reason": "The only authored row describes completing one thought experiment, which the client binds to the Abyss system (CS_REQ_ABYSS_FINISH with is_win), but the server has no Abyss entry or settlement state and no authoritative battle result, so a success cannot be recorded.",
-      "next_evidence": "Authored Abyss entry and settlement handling with a server-recorded result, plus an official packet trace for action 4100800200."
+      "operation": "wait_abyss_victory",
+      "evidence": "The authored row's zero parameter selects no filter; the client binds completion to CS_REQ_ABYSS_FINISH with is_win after a thought experiment. The server records cleared layers in qy_abyss_clear from CS_REQ_ABYSS_FINISH and completes once any layer is passed.",
+      "runtime_verified": false
     }
-  ]
+  ],
+  "pending_rules": []
 }
