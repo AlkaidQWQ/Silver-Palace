@@ -21,6 +21,7 @@ struct ServerFileConfig {
     http_port: Option<u16>,
     gate_port: Option<u16>,
     http_only: bool,
+    icons_directory: Option<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -31,6 +32,7 @@ struct CliOptions {
     port: Option<u16>,
     gate_port: Option<u16>,
     http_only: bool,
+    icons: Option<PathBuf>,
     inspect: Option<String>,
     audit: bool,
     help: bool,
@@ -41,6 +43,7 @@ struct ResolvedOptions {
     state: PathBuf,
     port: u16,
     gate_port: Option<u16>,
+    icons: Option<PathBuf>,
     inspect: Option<String>,
     audit: bool,
     help: bool,
@@ -65,6 +68,11 @@ fn parse_cli() -> Result<CliOptions> {
             }
             "--http-port" => cli.port = Some(args.next().context("Missing port")?.parse()?),
             "--http-only" => cli.http_only = true,
+            "--icons-dir" => {
+                cli.icons = Some(PathBuf::from(
+                    args.next().context("Missing --icons-dir value")?,
+                ))
+            }
             "--inspect-message" => cli.inspect = Some(args.next().context("Missing message name")?),
             "--experimental-gate-port" => {
                 cli.gate_port = Some(
@@ -163,15 +171,37 @@ fn resolve_options(cli: CliOptions, exe_dir: Option<&Path>) -> Result<ResolvedOp
     } else {
         None
     };
+    let icons = match cli.icons {
+        Some(path) => Some(path),
+        None => file_cfg
+            .as_ref()
+            .and_then(|cfg| cfg.icons_directory.clone())
+            .map(|p| from_config_dir(&config_base, p))
+            .or_else(auto_discover_icons_root),
+    };
     Ok(ResolvedOptions {
         data,
         state,
         port,
         gate_port,
+        icons,
         inspect: cli.inspect,
         audit: cli.audit,
         help: cli.help,
     })
+}
+
+/// The GM console serves game icons from a local Silver Palace wiki checkout.
+/// Without an explicit directory, probe the conventional sibling location.
+fn auto_discover_icons_root() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        if let Some(parent) = cwd.parent() {
+            candidates.push(parent.join("SilverPalaceWiki/wiki/public/icons"));
+        }
+        candidates.push(cwd.join("SilverPalaceWiki/wiki/public/icons"));
+    }
+    candidates.into_iter().find(|path| path.is_dir())
 }
 
 #[tokio::main]
@@ -205,6 +235,7 @@ async fn main() -> Result<()> {
         state,
         port,
         gate_port,
+        icons,
         inspect,
         audit,
         ..
@@ -229,15 +260,19 @@ async fn main() -> Result<()> {
     }
     let accounts = Arc::new(Accounts::open(state, data.join("schema.sql"))?);
     let command_count = accounts.seeds.catalog.commands.len();
+    // Content powers the web GM console even when no game gateway is served.
+    let content = Arc::new(qyokala_server::game::content::Content::load(
+        &data,
+        accounts.seeds.clone(),
+    )?);
     let auth_capacity = Arc::new(tokio::sync::Semaphore::new(4));
     let mut services = tokio::task::JoinSet::new();
     let (stop, stopping) = tokio::sync::watch::channel(false);
     let gate = if let Some(gate_port) = gate_port {
         use qyokala_server::{
-            game::{Game, content::Content},
+            game::Game,
             transport::{Gate, Sessions},
         };
-        let content = Arc::new(Content::load(&data, accounts.seeds.clone())?);
         let map_ready = Some((
             accounts.seeds.catalog.ids["SC_ENTER_MAP"],
             accounts.seeds.catalog.ids["SC_MAP_READY_NTF"],
@@ -260,6 +295,8 @@ async fn main() -> Result<()> {
     };
     let app = App {
         accounts,
+        content: Some(content),
+        icons_root: icons,
         http_port: port,
         hash_capacity: auth_capacity,
         experimental_gate: gate_port,

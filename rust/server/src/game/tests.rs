@@ -78,6 +78,108 @@ fn administration_caps_unlocks_and_menu_changes_preserve_story_and_are_repeatabl
     Ok(())
 }
 #[test]
+fn console_command_runs_bot_commands_offline_and_mirrors_chat() -> Result<()> {
+    let state = tempfile::tempdir()?;
+    let data = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../server");
+    let accounts = Arc::new(Accounts::open(state.path(), data.join("schema.sql"))?);
+    let content = Arc::new(Content::load(&data, accounts.seeds.clone())?);
+    let login = accounts.login("console-tests", "test-password", TutorialMode::Skip)?;
+    assert_eq!(accounts.find("Console-Tests")?.id, login.account.id);
+    assert!(accounts.find("missing-account").is_err());
+    let reply = Game::console_command(
+        accounts.clone(),
+        content.clone(),
+        login.account.clone(),
+        "/wallet",
+    )?;
+    assert!(reply.starts_with("Wallet:"));
+    let reply = Game::console_command(
+        accounts.clone(),
+        content.clone(),
+        login.account.clone(),
+        "/quest list",
+    )?;
+    assert!(reply.starts_with("Active quests:"));
+    let reply = Game::console_command(
+        accounts.clone(),
+        content.clone(),
+        login.account.clone(),
+        "/give abc 5",
+    )?;
+    assert!(
+        reply.contains("not a bounded nonnegative integer"),
+        "{reply}"
+    );
+    assert!(
+        Game::console_command(accounts.clone(), content, login.account.clone(), "wallet").is_err()
+    );
+    let db = accounts.profile(&login.account)?;
+    let mine: i64 = db.query_row(
+        "SELECT COUNT(*) FROM offline_chat_message WHERE role=?1 AND sender=?1 AND receiver=1",
+        [login.account.role_id],
+        |r| r.get(0),
+    )?;
+    assert_eq!(mine, 3);
+    let bot: i64 = db.query_row(
+        "SELECT COUNT(*) FROM offline_chat_message WHERE role=?1 AND sender=1 AND sender<>receiver",
+        [login.account.role_id],
+        |r| r.get(0),
+    )?;
+    assert_eq!(bot, 3);
+    Ok(())
+}
+#[test]
+fn console_instance_commands_grant_and_validate() -> Result<()> {
+    let env = TestGame::new()?;
+    let role = env.game.role()?;
+    let reply = env.game.admin_command("/motive 12051001 80 7 5")?.0;
+    assert!(reply.contains("Granted motive 12051001"), "{reply}");
+    let rejected = env
+        .game
+        .admin_command("/motive 12051001 1 9 1")
+        .expect_err("out-of-cap break must be rejected");
+    assert!(
+        rejected.to_string().contains("exceeds the authored cap"),
+        "{rejected}"
+    );
+    let reply = env
+        .game
+        .admin_command("/epiphany 72805175 refine 3 enchant 1 2 enchant 2 4")?
+        .0;
+    assert!(reply.contains("Granted epiphany"), "{reply}");
+    let reply = env.game.admin_command("/implement 71201011 refine 2")?.0;
+    assert!(reply.contains("Granted implement"), "{reply}");
+    let reply = env.game.admin_command("/suit 1")?.0;
+    assert!(reply.contains("Granted suit 1"), "{reply}");
+    let reply = env.game.admin_command("/give 11041001 1")?.0;
+    assert!(reply.contains("Granted item 11041001"), "{reply}");
+    let reply = env.game.admin_command("/charset 1001 level 30")?.0;
+    assert!(reply.contains("set to level 30"), "{reply}");
+    let reply = env.game.admin_command("/charset 1001 talents")?.0;
+    assert!(reply.contains("updated"), "{reply}");
+    let reply = env.game.admin_command("/charset 1001 constellation")?.0;
+    assert!(reply.contains("updated"), "{reply}");
+    let motives: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM qy_motive WHERE role=?1",
+        [role],
+        |r| r.get(0),
+    )?;
+    assert_eq!(motives, 1);
+    let equipment: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM qy_equipment WHERE role=?1",
+        [role],
+        |r| r.get(0),
+    )?;
+    assert!(equipment >= 6, "{equipment}");
+    let level: i64 = env.game.db()?.query_row(
+        "SELECT level FROM qy_character WHERE character=1001 AND role=?1",
+        [role],
+        |r| r.get(0),
+    )?;
+    assert_eq!(level, 30);
+    Ok(())
+}
+#[test]
 fn delayed_position_packets_during_map_loading_do_not_persist_or_disconnect() -> Result<()> {
     let mut env = TestGame::new()?;
     env.game.phase = Phase::MapReady;
@@ -2683,7 +2785,11 @@ fn dungeon_entry_finish_records_victory_rewards_and_satisfies_type_28() -> Resul
     )?;
     assert_eq!(
         i(&not_first, "result"),
-        i64::from(env.game.catalog().code("ENM_TEXT_DUNGEONS_SWEEP_NOT_FIRST_PASS")?)
+        i64::from(
+            env.game
+                .catalog()
+                .code("ENM_TEXT_DUNGEONS_SWEEP_NOT_FIRST_PASS")?
+        )
     );
 
     let entered = env.reply(
@@ -2791,10 +2897,12 @@ fn dungeon_entry_finish_records_victory_rewards_and_satisfies_type_28() -> Resul
         "SC_DUNGEONS_ENTER",
     )?;
     assert_eq!(i(&paid, "result"), 0, "stamina is enough after seeding");
-    let stamina: i64 = env
-        .game
-        .db()?
-        .query_row("SELECT stamina FROM qy_energy WHERE role=?1", [role], |r| r.get(0))?;
+    let stamina: i64 =
+        env.game
+            .db()?
+            .query_row("SELECT stamina FROM qy_energy WHERE role=?1", [role], |r| {
+                r.get(0)
+            })?;
     assert_eq!(stamina, 0, "VitalityCost 30 was deducted");
     let paid_finish = env.reply(
         "CS_DUNGEONS_FINISH",
@@ -2862,12 +2970,20 @@ fn wanted_poster_entry_records_hotel_and_satisfies_type_33() -> Result<()> {
 
     let target = json!({"role_id":role,"map_id":232001001001u64});
     let enter_map = env.reply("CS_ENTER_MAP", target.clone(), "SC_ENTER_MAP")?;
-    assert_eq!(i(&enter_map, "result"), 0, "an entered poster map is admitted");
+    assert_eq!(
+        i(&enter_map, "result"),
+        0,
+        "an entered poster map is admitted"
+    );
     let finish_map = env.reply("CS_FIN_ENTER_MAP", target, "SC_FIN_ENTER_MAP")?;
     assert_eq!(i(&finish_map, "result"), 0);
     let back = json!({"role_id":role,"map_id":100001001001u64});
     let return_map = env.reply("CS_ENTER_MAP", back.clone(), "SC_ENTER_MAP")?;
-    assert_eq!(i(&return_map, "result"), 0, "leaving the hotel map is allowed");
+    assert_eq!(
+        i(&return_map, "result"),
+        0,
+        "leaving the hotel map is allowed"
+    );
     env.reply("CS_FIN_ENTER_MAP", back, "SC_FIN_ENTER_MAP")?;
 
     let left = env.reply(
@@ -2901,7 +3017,11 @@ fn abyss_challenge_finish_stars_rewards_and_satisfies_type_43() -> Result<()> {
     assert_eq!(abysses.len(), 3);
     let layers = rows(&abysses[0], "layer_list");
     assert!(!layers.is_empty());
-    assert!(rows(&abysses[0], "layer_list").iter().all(|l| i(l, "star") == 0));
+    assert!(
+        rows(&abysses[0], "layer_list")
+            .iter()
+            .all(|l| i(l, "star") == 0)
+    );
 
     let locked = env.reply(
         "CS_REQ_ABYSS_ENTER",
@@ -2910,7 +3030,11 @@ fn abyss_challenge_finish_stars_rewards_and_satisfies_type_43() -> Result<()> {
     )?;
     assert_eq!(
         i(&locked, "result"),
-        i64::from(env.game.catalog().code("ENM_TEXT_ABYSS_LAYER_NOT_UNLOCKED")?)
+        i64::from(
+            env.game
+                .catalog()
+                .code("ENM_TEXT_ABYSS_LAYER_NOT_UNLOCKED")?
+        )
     );
     let entered = env.reply(
         "CS_REQ_ABYSS_ENTER",
@@ -2921,7 +3045,11 @@ fn abyss_challenge_finish_stars_rewards_and_satisfies_type_43() -> Result<()> {
 
     let abyss_map = json!({"role_id":role,"map_id":203001001001u64});
     let enter_map = env.reply("CS_ENTER_MAP", abyss_map.clone(), "SC_ENTER_MAP")?;
-    assert_eq!(i(&enter_map, "result"), 0, "an active abyss map is admitted");
+    assert_eq!(
+        i(&enter_map, "result"),
+        0,
+        "an active abyss map is admitted"
+    );
     env.reply("CS_FIN_ENTER_MAP", abyss_map, "SC_FIN_ENTER_MAP")?;
 
     let progress = env.reply(
@@ -2938,7 +3066,11 @@ fn abyss_challenge_finish_stars_rewards_and_satisfies_type_43() -> Result<()> {
         "SC_RES_ABYSS_FINISH",
     )?;
     assert_eq!(i(&finished, "result"), 0);
-    assert_eq!(i(&finished, "cur_star"), 3, "50s clears all three authored thresholds");
+    assert_eq!(
+        i(&finished, "cur_star"),
+        3,
+        "50s clears all three authored thresholds"
+    );
     assert_eq!(i(&finished, "layer_star"), 3);
     assert_eq!(i(&finished, "abyss_star"), 3);
     let clears = query(
@@ -3000,7 +3132,11 @@ fn abyss_challenge_finish_stars_rewards_and_satisfies_type_43() -> Result<()> {
 
     let back = json!({"role_id":role,"map_id":100001001001u64});
     let return_map = env.reply("CS_ENTER_MAP", back.clone(), "SC_ENTER_MAP")?;
-    assert_eq!(i(&return_map, "result"), 0, "leaving the abyss map is allowed");
+    assert_eq!(
+        i(&return_map, "result"),
+        0,
+        "leaving the abyss map is allowed"
+    );
     env.reply("CS_FIN_ENTER_MAP", back, "SC_FIN_ENTER_MAP")?;
     let progress = query(
         env.game.db()?,

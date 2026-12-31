@@ -509,8 +509,8 @@ impl Game {
         // map column the author wrote for the surrounding step.
         // Subsystem progress waits are global state checks, so the authored
         // MapID column is not a location gate for them.
-        let world_gate = matches!(i(a, "server_target_type"), 23 | 28 | 33 | 43)
-            || self.matches_world(a);
+        let world_gate =
+            matches!(i(a, "server_target_type"), 23 | 28 | 33 | 43) || self.matches_world(a);
         if !world_gate {
             return Ok(false);
         }

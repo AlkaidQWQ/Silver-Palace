@@ -98,11 +98,7 @@ impl Game {
         };
         Ok((limit - self.dungeon_used(type_id, limit_type)?).max(0))
     }
-    fn dungeon_max_continuous(
-        &self,
-        type_row: &Value,
-        remaining: i64,
-    ) -> Result<i64> {
+    fn dungeon_max_continuous(&self, type_row: &Value, remaining: i64) -> Result<i64> {
         if i(type_row, "Type") == TYPE_WEEK {
             return Ok(1);
         }
@@ -111,7 +107,11 @@ impl Game {
             return Ok(remaining.clamp(1, 100));
         }
         let configured = i(type_row, "MaxContinuousTimes");
-        Ok(if configured > 0 { configured.min(100) } else { 1 })
+        Ok(if configured > 0 {
+            configured.min(100)
+        } else {
+            1
+        })
     }
     pub(super) fn dungeon_finish_count(&self, dungeon: i64) -> Result<i64> {
         Ok(query(
@@ -159,7 +159,10 @@ impl Game {
         if requested == 0 {
             return Ok(drops.first().copied());
         }
-        check(drops.contains(&requested), "Unknown dungeon reward selection")?;
+        check(
+            drops.contains(&requested),
+            "Unknown dungeon reward selection",
+        )?;
         Ok(Some(requested))
     }
     fn charge_stamina(&self, cost: i64, out: &mut Vec<Envelope>) -> Result<()> {
@@ -194,18 +197,22 @@ impl Game {
         out: &mut Vec<Envelope>,
     ) -> Result<i32> {
         let Some(row) = self.dungeon_row(dungeon_id) else {
-            return Ok(self.catalog().code("ENM_TEXT_DUNGEONS_TYPE_WRONG")?);
+            return self.catalog().code("ENM_TEXT_DUNGEONS_TYPE_WRONG");
         };
         let type_id = i(row, "DungeonTypeID");
         let Some(type_row) = self.dungeon_type(type_id) else {
-            return Ok(self.catalog().code("ENM_TEXT_DUNGEONS_TYPE_WRONG")?);
+            return self.catalog().code("ENM_TEXT_DUNGEONS_TYPE_WRONG");
         };
         if !self.dungeon_group_unlocked(i(row, "DungeonGroupID"))? {
-            return Ok(self.catalog().code("ENM_TEXT_DUNGEONS_GROUP_INVALID")?);
+            return self.catalog().code("ENM_TEXT_DUNGEONS_GROUP_INVALID");
         }
         let drop = match self.dungeon_reward_selection(row, requested_drop) {
             Ok(v) => v.unwrap_or(0),
-            Err(_) => return Ok(self.catalog().code("ENM_TEXT_DUNGEONS_SELECT_REWARD_INVALID")?),
+            Err(_) => {
+                return self
+                    .catalog()
+                    .code("ENM_TEXT_DUNGEONS_SELECT_REWARD_INVALID");
+            }
         };
         if let Some(active) = query(
             self.db()?,
@@ -217,20 +224,20 @@ impl Game {
             if i(active, "dungeon") == dungeon_id {
                 return Ok(0);
             }
-            return Ok(self.catalog().code("ENM_TEXT_DUNGEONS_IN")?);
+            return self.catalog().code("ENM_TEXT_DUNGEONS_IN");
         }
         let remaining = self.dungeon_remaining_for(type_id, type_row)?;
         let max_times = self.dungeon_max_continuous(type_row, remaining)?;
         let continuous = requested_times.max(1).min(max_times);
         if continuous > remaining && self.dungeon_limit_period(type_row)?.is_some() {
-            return Ok(self.catalog().code("ENM_TEXT_DUNGEONS_COUNT_MAX")?);
+            return self.catalog().code("ENM_TEXT_DUNGEONS_COUNT_MAX");
         }
         let cost = i(type_row, "VitalityCost")
             .checked_mul(continuous)
             .context("Dungeon stamina cost overflow")?;
         if let Err(e) = self.charge_stamina(cost, out) {
             if e.downcast_ref::<super::economy::RuleViolation>().is_some() {
-                return Ok(self.catalog().code("ENM_TEXT_STAMINA_NOT_ENOUGH")?);
+                return self.catalog().code("ENM_TEXT_STAMINA_NOT_ENOUGH");
             }
             return Err(e);
         }
@@ -238,7 +245,14 @@ impl Game {
             .clamp(1, 4_294_967_295);
         self.db()?.execute(
             "INSERT INTO qy_dungeon_active VALUES(?1,?2,?3,?4,0,?5,?6)",
-            params![self.role()?, dungeon_id, drop, continuous, play_id, crate::now() as i64],
+            params![
+                self.role()?,
+                dungeon_id,
+                drop,
+                continuous,
+                play_id,
+                crate::now() as i64
+            ],
         )?;
         self.db()?.execute(
             "INSERT INTO qy_dungeon_select VALUES(?1,?2,?3,?4) ON CONFLICT(role,dungeon) DO UPDATE SET drop_id=excluded.drop_id,continuous=excluded.continuous",
@@ -253,7 +267,7 @@ impl Game {
         let mut x = (role as u64)
             ^ ((drop as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
             ^ ((group as u64) << 21)
-            ^ ((crate::now() as u64) << 13);
+            ^ (crate::now() << 13);
         x ^= x >> 33;
         x = x.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
         x ^= x >> 33;
@@ -268,7 +282,8 @@ impl Game {
             return Ok(vec![]);
         }
         let system = self.content.row("economy", "p_droptable_system", drop);
-        if system.is_some_and(|r| !rows(r, "FixedDrop").is_empty() && rows(r, "SubDrops").is_empty())
+        if system
+            .is_some_and(|r| !rows(r, "FixedDrop").is_empty() && rows(r, "SubDrops").is_empty())
         {
             return self.fixed_drop(drop);
         }
@@ -416,9 +431,8 @@ impl Game {
             .table("dungeons", "p_repeatabledungeonsgrouptable")
         {
             let id = i(row, "ID");
-            group_state_data.push(
-                json!({"dungeons_group_id":id,"state":self.dungeon_group_state(id)?}),
-            );
+            group_state_data
+                .push(json!({"dungeons_group_id":id,"state":self.dungeon_group_state(id)?}));
         }
         let select_reward_data: Vec<_> = query(
             self.db()?,
@@ -682,7 +696,7 @@ impl Game {
                         json!({"result":self.catalog().code("ENM_TEXT_DUNGEONS_SELECT_REWARD_INVALID")?}),
                     )?]));
                 }
-                let continuous = i(r, "continuous_times").max(1).min(100);
+                let continuous = i(r, "continuous_times").clamp(1, 100);
                 self.db()?.execute(
                     "INSERT INTO qy_dungeon_select VALUES(?1,?2,?3,?4) ON CONFLICT(role,dungeon) DO UPDATE SET drop_id=excluded.drop_id,continuous=excluded.continuous",
                     params![self.role()?, id, drop, continuous],

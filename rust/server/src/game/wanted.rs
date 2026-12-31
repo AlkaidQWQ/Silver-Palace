@@ -22,8 +22,10 @@ impl Game {
         }))
     }
     fn wanted_play_id(&self) -> Result<i64> {
-        Ok(((crate::now() as i64 % 4_000_000_000) * 1000 + self.role()? % 1000)
-            .clamp(1, 4_294_967_295))
+        Ok(
+            ((crate::now() as i64 % 4_000_000_000) * 1000 + self.role()? % 1000)
+                .clamp(1, 4_294_967_295),
+        )
     }
     pub(super) fn wanted(&self, name: &str, r: &Value) -> Result<Option<Vec<Envelope>>> {
         let out = match name {
@@ -85,15 +87,15 @@ impl Game {
                 let _ = numbers(r, "character_ids");
                 let result = (|| -> Result<i32> {
                     let Some(entry) = self.wanted_entry(entry_id) else {
-                        return Ok(self.invalid()?);
+                        return self.invalid();
                     };
                     let poster_id = i(entry, "WantedPosterID");
                     let Some(poster) = self.wanted_poster(poster_id) else {
-                        return Ok(self.invalid()?);
+                        return self.invalid();
                     };
                     let map = i(poster, "MapID");
                     if !self.content.maps.contains_key(&map) {
-                        return Ok(self.invalid()?);
+                        return self.invalid();
                     }
                     self.db()?.execute(
                         "INSERT INTO qy_wanted_entry VALUES(?1,?2,?3,?4,0) ON CONFLICT(role,entry) DO UPDATE SET poster=excluded.poster,entered=excluded.entered",
@@ -130,14 +132,17 @@ impl Game {
                 };
                 let entry_id = i(&state, "entry");
                 let Some(entry) = self.wanted_entry(entry_id) else {
-                    return Ok(Some(vec![self.r(
-                        "SC_WANTED_INSIDE_DATA",
-                        json!({"result":self.invalid()?}),
-                    )?]));
+                    return Ok(Some(vec![
+                        self.r("SC_WANTED_INSIDE_DATA", json!({"result":self.invalid()?}))?,
+                    ]));
                 };
                 let router = {
                     let normal = i(entry, "NormalRouteID");
-                    if normal > 0 { normal } else { i(entry, "FristRouteID") }
+                    if normal > 0 {
+                        normal
+                    } else {
+                        i(entry, "FristRouteID")
+                    }
                 };
                 vec![self.r(
                     "SC_WANTED_INSIDE_DATA",
@@ -166,10 +171,8 @@ impl Game {
                         params![self.role()?, wanted_id],
                     )?
                 } else {
-                    self.db()?.execute(
-                        "DELETE FROM qy_wanted_state WHERE role=?1",
-                        [self.role()?],
-                    )?
+                    self.db()?
+                        .execute("DELETE FROM qy_wanted_state WHERE role=?1", [self.role()?])?
                 };
                 let result = if removed > 0 {
                     0

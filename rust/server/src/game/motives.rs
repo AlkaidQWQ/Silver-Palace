@@ -104,7 +104,7 @@ impl Content {
             .min_by_key(|((_, _, tier, _), _)| *tier)
             .map(|(_, index)| rows(&profiles[*index], "attributes"))
     }
-    fn motive_refine_cap(&self, d: &Value) -> Result<i64> {
+    pub(super) fn motive_refine_cap(&self, d: &Value) -> Result<i64> {
         self.table("motive_progression", "p_motiverefinetemplatetable")
             .iter()
             .filter(|r| i(r, "TemplateID") == i(d, "RefineTemplateID"))
@@ -112,7 +112,7 @@ impl Content {
             .max()
             .context("Motive refine cap missing")
     }
-    fn motive_break_cap(&self, d: &Value) -> Result<i64> {
+    pub(super) fn motive_break_cap(&self, d: &Value) -> Result<i64> {
         self.table("motive_progression", "p_motivebreaktemplatetable")
             .iter()
             .filter(|r| i(r, "TemplateID") == i(d, "BreakTemplateID"))

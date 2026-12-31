@@ -271,6 +271,8 @@ async fn http_login_has_one_start_action_and_private_cookie() -> Result<()> {
     let app = App {
         experimental_gate: None,
         accounts: Arc::new(store(&temp)),
+        content: None,
+        icons_root: None,
         http_port: 31280,
 
         hash_capacity: Arc::new(tokio::sync::Semaphore::new(2)),

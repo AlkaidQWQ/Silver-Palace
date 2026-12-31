@@ -1,6 +1,9 @@
-use super::economy::{numbers, RuleViolation};
+use super::economy::{RuleViolation, numbers};
 use super::*;
 use rusqlite::params;
+
+/// One abyss settlement: granted wallet assets plus the envelope batch.
+type AbyssRewards = (Vec<(i64, i64)>, Vec<Envelope>);
 
 impl Game {
     fn abyss_row(&self, id: i64) -> Option<&Value> {
@@ -137,8 +140,10 @@ impl Game {
         }))
     }
     fn abyss_play_id(&self) -> Result<i64> {
-        Ok(((crate::now() as i64 % 4_000_000_000) * 1000 + self.role()? % 1000)
-            .clamp(1, 4_294_967_295))
+        Ok(
+            ((crate::now() as i64 % 4_000_000_000) * 1000 + self.role()? % 1000)
+                .clamp(1, 4_294_967_295),
+        )
     }
     pub(super) fn abyss(&self, name: &str, r: &Value) -> Result<Option<Vec<Envelope>>> {
         let out = match name {
@@ -152,7 +157,7 @@ impl Game {
                 let room = i(r, "room");
                 let result = self.economic_tx(|| {
                     let Some(abyss) = self.abyss_row(abyss_id) else {
-                        return Ok(self.catalog().code("ENM_TEXT_ABYSS_NOT_EXIST")?);
+                        return self.catalog().code("ENM_TEXT_ABYSS_NOT_EXIST");
                     };
                     let (start, end, live) = self.abyss_schedule(abyss)?;
                     if !live {
@@ -166,16 +171,16 @@ impl Game {
                         });
                     }
                     let Some(layer_row) = self.abyss_layer(abyss_id, layer) else {
-                        return Ok(self.catalog().code("ENM_TEXT_ABYSS_LAYER_NOT_EXIST")?);
+                        return self.catalog().code("ENM_TEXT_ABYSS_LAYER_NOT_EXIST");
                     };
                     let rooms = numbers(layer_row, "RoomID");
                     if room < 1 || room as usize > rooms.len() {
-                        return Ok(self.catalog().code("ENM_TEXT_ABYSS_ROOM_NOT_EXIST")?);
+                        return self.catalog().code("ENM_TEXT_ABYSS_ROOM_NOT_EXIST");
                     }
                     if layer > 1 {
                         let (_, previous) = self.abyss_layer_star_clear(abyss_id, layer - 1)?;
                         if !previous {
-                            return Ok(self.catalog().code("ENM_TEXT_ABYSS_LAYER_NOT_UNLOCKED")?);
+                            return self.catalog().code("ENM_TEXT_ABYSS_LAYER_NOT_UNLOCKED");
                         }
                     }
                     let active = self.abyss_active()?;
@@ -183,7 +188,7 @@ impl Game {
                         i(a, "abyss") == abyss_id && i(a, "layer") == layer && i(a, "room") >= room
                     });
                     if room > 1 && !resuming {
-                        return Ok(self.catalog().code("ENM_TEXT_ABYSS_ROOM_NOT_UNLOCKED")?);
+                        return self.catalog().code("ENM_TEXT_ABYSS_ROOM_NOT_UNLOCKED");
                     }
                     if room == 1 {
                         self.db()?.execute(
@@ -395,7 +400,7 @@ impl Game {
                     .map(|r| i(r, "Star"))
                     .max()
                     .unwrap_or(awarded);
-                let result = self.economic_tx(|| -> Result<(Vec<(i64, i64)>, Vec<Envelope>)> {
+                let result = self.economic_tx(|| -> Result<AbyssRewards> {
                     let mut totals = std::collections::BTreeMap::<i64, i64>::new();
                     for row in &eligible {
                         let drop = i(row, "Drop");

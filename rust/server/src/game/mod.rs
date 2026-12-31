@@ -1,5 +1,5 @@
-mod administration;
 mod abyss;
+mod administration;
 mod affinity;
 mod affinity_interaction;
 pub mod attributes;
@@ -11,6 +11,7 @@ mod characters;
 mod clock;
 mod collectibles;
 mod collection;
+pub mod console;
 pub mod content;
 mod dungeons;
 mod economy;
@@ -80,6 +81,7 @@ pub struct Game {
     account: Option<Account>,
     db: Option<Connection>,
     phase: Phase,
+    registered: bool,
     map: i64,
     vars: HashMap<(i64, i64, i64), i64>,
     unsupported: HashSet<String>,
@@ -88,6 +90,15 @@ pub struct Game {
     temporary: temporary_teams::TemporaryState,
     travel: travel::TravelState,
     menu: milestones::MenuState,
+}
+impl Drop for Game {
+    fn drop(&mut self) {
+        if self.registered
+            && let Some(account) = self.account.as_ref()
+        {
+            self.accounts.unregister_online(account.id);
+        }
+    }
 }
 impl Game {
     pub fn new(
@@ -105,6 +116,7 @@ impl Game {
             account: None,
             db: None,
             phase: Phase::Connected,
+            registered: false,
             map: 0,
             vars: HashMap::new(),
             unsupported: HashSet::new(),
@@ -207,6 +219,8 @@ impl Game {
                 let reply=self.r("SC_ACCOUNT_LOGIN",json!({"result":0,"connect_identify_id":connection,"world_id":1,"timestamp":crate::now(),"userid":account.username,"brief_role":{"role_id":account.role_id}}))?;
                 tracing::info!(event="GAME_ACCOUNT_BOUND",account_id=account.id,role=account.role_id,connection,tutorial=?account.tutorial);
                 self.db = Some(db);
+                let account_id = account.id;
+                let username = account.username.clone();
                 self.account = Some(account);
                 self.map = map;
                 if let Err(e) = self.initialize_economy() {
@@ -216,6 +230,8 @@ impl Game {
                     return Err(e);
                 }
                 self.phase = Phase::Account;
+                self.accounts.register_online(account_id, &username);
+                self.registered = true;
                 Ok(vec![reply])
             }
             Err(e) => {

@@ -4,9 +4,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use zeroize::Zeroizing;
@@ -33,6 +34,23 @@ pub struct Account {
     pub tutorial: TutorialMode,
     pub role_id: i64,
 }
+#[derive(Debug, Clone, Serialize)]
+pub struct AccountSummary {
+    pub id: i64,
+    pub username: String,
+    pub tutorial: TutorialMode,
+    pub role_id: i64,
+    pub created: i64,
+}
+/// An account with at least one live game-gateway session. The web GM console
+/// uses this to auto-target the account the client is logged in as.
+#[derive(Debug, Clone, Serialize)]
+pub struct OnlineAccount {
+    pub id: i64,
+    pub username: String,
+    pub role_id: i64,
+    pub since: u64,
+}
 #[derive(Serialize)]
 pub struct Login {
     pub account: Account,
@@ -41,6 +59,9 @@ pub struct Login {
     pub expires_at: u64,
 }
 
+/// account id -> (username, online since, live binding reference count)
+type OnlineMap = HashMap<i64, (String, u64, u64)>;
+
 // A short-lived SQLite connection is owned only by the blocking worker executing
 // this operation. An HTTP async task never holds a synchronous DB lock.
 #[derive(Clone)]
@@ -48,6 +69,7 @@ pub struct Accounts {
     root: PathBuf,
     schema: String,
     pub seeds: Arc<crate::profiles::ProfileSeeds>,
+    online: Arc<Mutex<OnlineMap>>,
 }
 impl Accounts {
     pub fn open(root: impl AsRef<Path>, schema: impl AsRef<Path>) -> Result<Self> {
@@ -60,6 +82,7 @@ impl Accounts {
             root: fs::canonicalize(root)?,
             schema: fs::read_to_string(schema.as_ref())?,
             seeds: Arc::new(crate::profiles::ProfileSeeds::load(data)?),
+            online: Arc::new(Mutex::new(HashMap::new())),
         };
         let db = store.connect()?;
         db.execute_batch(
@@ -224,6 +247,91 @@ impl Accounts {
         self.connect()?
             .execute("DELETE FROM tickets WHERE hash=?1", [digest.as_slice()])?;
         Ok(())
+    }
+    /// Lists every registered account for the web GM console. Passwords are
+    /// salted Argon2id hashes and are never included.
+    pub fn list(&self) -> Result<Vec<AccountSummary>> {
+        let db = self.connect()?;
+        let mut statement =
+            db.prepare("SELECT id,username,tutorial,created FROM accounts ORDER BY id")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?;
+        let mut accounts = Vec::new();
+        for row in rows {
+            let (id, username, mode, created) = row?;
+            accounts.push(AccountSummary {
+                id,
+                username,
+                tutorial: parse_mode(&mode)?,
+                role_id: role_id(id)?,
+                created,
+            });
+        }
+        Ok(accounts)
+    }
+    /// Resolves an account by username without touching its password.
+    pub fn find(&self, username: &str) -> Result<Account> {
+        let (display, canonical) = Self::normalize(username)?;
+        let row: Option<(i64, String, String)> = self
+            .connect()?
+            .query_row(
+                "SELECT id,username,tutorial FROM accounts WHERE canonical=?1",
+                [&canonical],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let (id, name, mode) = row.with_context(|| format!("Account {display} does not exist"))?;
+        Ok(Account {
+            id,
+            username: name,
+            tutorial: parse_mode(&mode)?,
+            role_id: role_id(id)?,
+        })
+    }
+    /// Marks a game-gateway binding as online. Repeat bindings for the same
+    /// account (resume windows) keep a reference count.
+    pub fn register_online(&self, account_id: i64, username: &str) {
+        if let Ok(mut all) = self.online.lock() {
+            let entry = all
+                .entry(account_id)
+                .or_insert((username.to_owned(), crate::now(), 0));
+            entry.0 = username.to_owned();
+            entry.2 = entry.2.saturating_add(1);
+        }
+    }
+    pub fn unregister_online(&self, account_id: i64) {
+        if let Ok(mut all) = self.online.lock()
+            && let Some(state) = all.get_mut(&account_id)
+        {
+            state.2 = state.2.saturating_sub(1);
+            if state.2 == 0 {
+                all.remove(&account_id);
+            }
+        }
+    }
+    pub fn online(&self) -> Vec<OnlineAccount> {
+        match self.online.lock() {
+            Ok(all) => {
+                let mut list = all
+                    .iter()
+                    .map(|(id, (username, since, _))| OnlineAccount {
+                        id: *id,
+                        username: username.clone(),
+                        role_id: role_id(*id).unwrap_or(*id),
+                        since: *since,
+                    })
+                    .collect::<Vec<_>>();
+                list.sort_by_key(|a| a.id);
+                list
+            }
+            Err(_) => Vec::new(),
+        }
     }
     pub fn inspect(&self, account: &Account) -> Result<serde_json::Value> {
         let db = self.profile(account)?;

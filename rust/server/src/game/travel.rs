@@ -1256,7 +1256,11 @@ impl Game {
             .first()
             && self
                 .content
-                .row("dungeons", "p_repeatabledungeonstable", i(active, "dungeon"))
+                .row(
+                    "dungeons",
+                    "p_repeatabledungeonstable",
+                    i(active, "dungeon"),
+                )
                 .is_some_and(|d| i(d, "MapID") == target)
         {
             return Ok(true);
