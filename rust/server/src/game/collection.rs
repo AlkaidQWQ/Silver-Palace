@@ -103,7 +103,13 @@ impl Game {
     fn collection_operate_reply(&self, uniq_id: i64, status: i64, result: i32) -> Result<Envelope> {
         let item = match self.collection_config(uniq_id)? {
             Some((object, _)) => self.collection_item(uniq_id, object, status),
-            None => json!({"uniq_id": uniq_id}),
+            None => match self.collection_dynamic(uniq_id)? {
+                Some(mut dynamic) => {
+                    dynamic["status"] = json!(status);
+                    self.collection_dynamic_item(&dynamic)
+                }
+                None => json!({"uniq_id": uniq_id}),
+            },
         };
         self.r(
             "SC_COLLECTION_OPERATE",
@@ -207,10 +213,11 @@ impl Game {
         Ok(children)
     }
 
-    fn collection_random(&self, bound: i64) -> Result<i64> {
+    pub(super) fn collection_random(&self, bound: i64) -> Result<i64> {
+        ensure!(bound > 0, "Collection random bound must be positive");
         let mut bytes = [0u8; 8];
         getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("Random source failed: {e}"))?;
-        Ok(i64::from_be_bytes(bytes) % bound)
+        Ok((u64::from_be_bytes(bytes) % (bound as u64)) as i64)
     }
 
     fn collection_next_uid(&self) -> Result<i64> {
@@ -323,30 +330,42 @@ impl Game {
                 }
                 if numbers(config, "DropID").is_empty() {
                     if i(config, "CollectionDropID") > 0 {
-                        // A container scatters its child collectibles; the children
+                        // A container scatters its child collectibles atomically; the children
                         // carry the reward and the container itself yields nothing.
+                        let scattered = self.economic_tx(|| {
+                            self.db()?.execute(
+                                "INSERT INTO qy_collection VALUES(?1,?2,?3) ON CONFLICT(role,uniq_id) DO UPDATE SET status=excluded.status",
+                                params![role, uniq_id, finished],
+                            )?;
+                            self.collection_scatter(object, config)
+                        })?;
                         let mut out = vec![self.collection_operate_reply(uniq_id, finished, 0)?];
+                        out.extend(scattered);
+                        return Ok(out);
+                    }
+                    if !numbers(config, "LiquidValue").is_empty() {
+                        // Silver-liquid refill objects carry no item DropID; persist
+                        // collection cleanly instead of rejecting with FORBIDDEN.
                         self.db()?.execute(
                             "INSERT INTO qy_collection VALUES(?1,?2,?3) ON CONFLICT(role,uniq_id) DO UPDATE SET status=excluded.status",
                             params![role, uniq_id, finished],
                         )?;
-                        out.extend(self.collection_scatter(object, config)?);
-                        return Ok(out);
+                        return Ok(vec![self.collection_operate_reply(uniq_id, finished, 0)?]);
                     }
-                    // Templates without a DropID and without a drop group would
-                    // otherwise be consumed permanently with zero reward. Keep them
-                    // collectable and report unavailable.
-                    tracing::warn!(
-                        event = "COLLECTION_CONTAINER_UNAVAILABLE",
+                    // Templates without a DropID, CollectionDropID, or LiquidValue
+                    // carry no server-side fixed drop in client tables; mark them
+                    // collected cleanly instead of rejecting with FORBIDDEN (100).
+                    tracing::debug!(
+                        event = "COLLECTION_EMPTY_REWARD_ACCEPTED",
                         role,
                         uniq_id,
                         template = i(config, "ID")
                     );
-                    return Ok(vec![self.collection_operate_reply(
-                        uniq_id,
-                        current,
-                        self.catalog().code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?,
-                    )?]);
+                    self.db()?.execute(
+                        "INSERT INTO qy_collection VALUES(?1,?2,?3) ON CONFLICT(role,uniq_id) DO UPDATE SET status=excluded.status",
+                        params![role, uniq_id, finished],
+                    )?;
+                    return Ok(vec![self.collection_operate_reply(uniq_id, finished, 0)?]);
                 }
                 let source = format!("collection:{role}:{uniq_id}");
                 let reason = self
@@ -427,22 +446,34 @@ impl Game {
                         self.invalid()?,
                     )?]);
                 };
+                let finished = if flag(config, "AutoDestroy") { 3 } else { 2 };
                 if numbers(config, "DropID").is_empty() {
-                    // A scattered child without its own reward stays collectable
-                    // rather than being consumed for nothing.
-                    tracing::warn!(
-                        event = "COLLECTION_CHILD_UNAVAILABLE",
+                    // Scattered container children without an authored client-side
+                    // DropID (e.g. 11020..13042) represent visual sub-drops whose
+                    // primary fixed reward lives on the sibling group-1 orb. Mark
+                    // them collected cleanly so they do not stay on the ground and
+                    // repeatedly trigger system errors on pickup.
+                    tracing::debug!(
+                        event = "COLLECTION_CHILD_EMPTY_REWARD_ACCEPTED",
                         role,
                         uniq_id,
                         template
                     );
-                    return Ok(vec![self.collection_operate_reply(
-                        uniq_id,
-                        current,
-                        self.catalog().code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?,
+                    self.db()?.execute(
+                        "UPDATE qy_collection_dynamic SET status=?1,status_time=?2 WHERE role=?3 AND uniq_id=?4",
+                        params![finished, crate::now(), role, uniq_id],
+                    )?;
+                    let item = self.collection_dynamic_item(&query(
+                        self.db()?,
+                        "SELECT uniq_id,cfg_id,parent_uid,block_id,x,y,z,pitch,yaw,roll,status,status_time,from_type,from_id,fx,fy,fz FROM qy_collection_dynamic WHERE role=?1 AND uniq_id=?2",
+                        params![role, uniq_id],
+                    )?
+                    .remove(0));
+                    return Ok(vec![self.r(
+                        "SC_COLLECTION_OPERATE",
+                        json!({"result": 0, "collection_item": item}),
                     )?]);
                 }
-                let finished = if flag(config, "AutoDestroy") { 3 } else { 2 };
                 let source = format!("collection-child:{role}:{uniq_id}");
                 let reason = self
                     .content
@@ -471,6 +502,12 @@ impl Game {
                             "SC_COLLECTION_OPERATE",
                             json!({"result": 0, "collection_item": item}),
                         )?);
+                        let event = if i(config, "CollectionType") == 1 {
+                            4
+                        } else {
+                            3
+                        };
+                        self.affinity_run_team_event(event, &mut changes)?;
                         Ok(changes)
                     }
                     Err(e) if e.downcast_ref::<RuleViolation>().is_some() => {
@@ -680,7 +717,7 @@ impl Game {
                 }
                 self.db()?.execute(
                     "UPDATE qy_lock_picking SET pin_count=?1,pin_durability=?2,recover_at=?3 WHERE role=?4",
-                    params![role, count, durability, recover_at, role],
+                    params![count, durability, recover_at, role],
                 )?;
                 info["pin_info"]["count"] = json!(count);
                 info["pin_info"]["durability"] = json!(durability);

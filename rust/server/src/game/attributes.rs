@@ -14,6 +14,9 @@ pub struct OwnedAttributes {
     enums: Value,
 }
 impl OwnedAttributes {
+    pub(super) fn has_character(&self, character: i64, level: i64, tier: i64) -> bool {
+        self.characters.contains_key(&(character, level, tier))
+    }
     pub(super) fn maximum_character(&self, character: i64, cap: i64) -> Option<(i64, i64)> {
         self.characters
             .keys()

@@ -136,7 +136,40 @@ impl Game {
     fn db(&self) -> Result<&Connection> {
         self.db.as_ref().context("Account profile is not open")
     }
+    pub(super) fn protagonist(&self) -> Result<(i64, i64, &'static str)> {
+        let constant = |name| {
+            self.content
+                .table("catalog", "p_characterconstconfig")
+                .iter()
+                .find(|r| r["Key"] == name)
+                .map(|r| i(r, "Value"))
+                .context("Main character constant missing")
+        };
+        let male = constant("MaleMainCharacterID")?;
+        let female = constant("FemaleMainCharacterID")?;
+        let starter: Option<i64> = self
+            .db()?
+            .query_row(
+                "SELECT character FROM qy_character WHERE role=?1 AND character IN (?2,?3) ORDER BY instance ASC LIMIT 1",
+                rusqlite::params![self.role()?, male, female],
+                |r| r.get(0),
+            )
+            .ok();
+        if starter == Some(female) {
+            Ok((female, male, "ENM_GENDER_FEMALE"))
+        } else {
+            Ok((male, female, "ENM_GENDER_MALE"))
+        }
+    }
     fn r(&self, name: &str, value: Value) -> Result<Envelope> {
+        if let Some(code) = value
+            .get("result")
+            .or_else(|| value.get("ret"))
+            .and_then(Value::as_i64)
+            .filter(|code| *code != 0)
+        {
+            tracing::warn!(event = "COMMAND_ERROR_REPLY", command = name, code);
+        }
         self.catalog().reply(name, &value)
     }
     fn invalid(&self) -> Result<i32> {

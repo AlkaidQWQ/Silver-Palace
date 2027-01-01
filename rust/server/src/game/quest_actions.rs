@@ -251,6 +251,27 @@ impl Game {
                         .1,
                 );
             }
+            if kind == 1
+                && let Some(world_row) = self
+                    .content
+                    .table("economy", "p_worldleveltable")
+                    .iter()
+                    .find(|r| i(r, "request_task_id") == task)
+            {
+                let target_world = i(world_row, "ID");
+                let before = self.level()?;
+                if target_world > i(&before, "world_level_max") {
+                    self.db()?.execute(
+                        "UPDATE qy_progression SET world=?1 WHERE role=?2",
+                        params![target_world, self.role()?],
+                    )?;
+                    self.set_feature_bytes(
+                        &format!("world_current_{}", self.role()?),
+                        target_world.to_string().as_bytes(),
+                    )?;
+                    self.add_team_experience(0, &mut out)?;
+                }
+            }
             for successor in numbers(definition, "next_tasks")
                 .into_iter()
                 .collect::<std::collections::BTreeSet<_>>()
@@ -451,7 +472,11 @@ impl Game {
     }
     fn matches_world(&self, a: &Value) -> bool {
         self.content.maps.get(&self.map).is_some_and(|m| {
-            i(a, "MapID") == 0 || i(a, "MapID") == self.map || i(a, "MapID") == i(m, "WorldID")
+            let target = i(a, "MapID");
+            target == 0
+                || target == self.map
+                || target == i(m, "WorldID")
+                || target == self.belong_world(self.map)
         })
     }
     // `c_worlddata` groups a few worlds under a parent world. The client
@@ -535,19 +560,19 @@ impl Game {
             let applied=!query(self.db()?,"SELECT 1 AS present FROM qy_quest_effect WHERE role=?1 AND type=?2 AND task=?3 AND action=?4",params![self.role()?,kind,task,id])?.is_empty();let mut notifications=Vec::new();let op=rule["operation"].as_str().context("Missing action operation")?;let p=|n|a[format!("server_param{n}")].as_str().unwrap_or("");let mut effect=false;
             let complete=match op{
                 "grant_items"|"spend_items"=>{if !applied{let text=p(1);check(!text.is_empty()&&text.len()<=4096&&text.split('|').count()<=128,"Invalid authored item list")?;let reason=self.content.enum_value("EnmItemReason",if op=="grant_items"{"ENM_ITEM_CHANGE_TASK_ACTION_ADD"}else{"ENM_ITEM_CHANGE_TASK_ACTION_COST"})?;let source=format!("quest-action:{kind}:{task}:{id}");for pair in text.split('|'){let fields:Vec<_>=pair.split('#').collect();check(fields.len()==2,"Invalid authored item pair")?;let item=positive(fields[0])?;let count=positive(fields[1])?;check(item<=i64::from(u32::MAX)&&count<=1_000_000,"Authored item quantity exceeds bound")?;
-                    if op=="spend_items"{self.spend(item,count,&source,reason,&mut notifications)?;}else if self.content.item(item).is_some_and(|d|flag(d,"AutoUse")&&i(d,"UseType")==self.effect("AddCharacter"))&&self.owned(item)?==1{check(count==1,"Invalid story character count")?;self.asset_audit(&source,item,0,1)?;}else{notifications.extend(self.grant_assets(&[(item,count)],&source,reason)?);}
+                    if op=="spend_items"{self.spend(item,count,&source,reason,&mut notifications)?;}else if self.content.item(item).is_some_and(|d|flag(d,"AutoUse")&&i(d,"UseType")==self.effect("AddCharacter"))&&self.owned(item)?==1{check(count==1,"Invalid story character count")?;self.asset_audit(&source,item,0,1)?;}else if self.content.item(item).is_some_and(|d|!flag(d,"AutoUse")&&i(d,"UseType")==0){let limit=i(self.content.item(item).unwrap(),"HoldLimit");let room=(limit-self.stack(item)?).max(0);let grant=count.min(room);if grant>0{notifications.extend(self.grant_assets(&[(item,grant)],&source,reason)?);}else{self.asset_audit(&source,item,0,0)?;}}else{notifications.extend(self.grant_assets(&[(item,count)],&source,reason)?);}
                 }}effect=true;true},
                 "wait_owned_item"=>self.owned(positive(p(1))?)? >=positive(p(2))?,"wait_team_level"=>i(&self.level()?,"team_level")>=positive(p(1))?,
                 "begin_main_subquest"|"begin_quest"=>{let child=positive(p(1))?;let child_kind=if op=="begin_main_subquest"{1}else{positive(p(2))?};check((child_kind,child)!=(kind,task)&&self.content.tasks.contains_key(&(child_kind,child)),"Invalid authored child quest")?;if !applied&&self.quest(child_kind,child)?.is_none(){notifications.push(self.quest_notification(self.quest_begin(child_kind,child)?,"ETASK_ACTION_UPDATE_TYPE_NEW")?);}effect=true;true},
                 "wait_finished_subquest"=>{let child=positive(p(1))?;let k=positive(p(2))?;check(self.content.tasks.contains_key(&(k,child)),"Unknown prerequisite quest")?;self.quest(k,child)?.is_some_and(|(_,done)|done)},
                 "restrict_functions"|"release_functions"=>{let ids=identifier_list(p(1))?;if !applied{for system in ids{if op=="restrict_functions"{self.db()?.execute("INSERT OR IGNORE INTO qy_quest_function VALUES(?1,?2,?3,?4)",params![self.role()?,kind,task,system])?;}else{self.db()?.execute("DELETE FROM qy_quest_function WHERE role=?1 AND type=?2 AND task=?3 AND system=?4",params![self.role()?,kind,task,system])?;}}notifications.push(self.functions_changed()?);}effect=true;true},
                 "set_world_time"|"set_world_weather"=>{if !applied{notifications.extend(if op=="set_world_time"{self.quest_clock(Some(nonnegative(p(1))?),None)?}else{self.quest_clock(None,Some(positive(p(1))?))?});}effect=true;true},
-                "select_savepoint"=>{let point_id=positive(p(2))?;let point=rows(&self.content.systems["tables"],"p_functionalnpctable_main").iter().find(|r|i(r,"ID")==point_id&&i(r,"Type")==i(&self.content.systems["enums"]["FunctionalNPCType"],"SavePoint")).ok_or_else(||RuleViolation("Authored quest savepoint unavailable".into()))?;let map=self.content.maps.get(&i(point,"MapID")).ok_or_else(||RuleViolation("Savepoint map unavailable".into()))?;let world=i(map,"WorldID");check(world>0,"Savepoint world missing")?;if !p(1).is_empty(){check(self.content.maps.get(&positive(p(1))?).is_some_and(|m|i(m,"WorldID")==world),"Quest savepoint differs from specified world")?;}
-if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)",params![self.role()?,point_id])?;self.db()?.execute("INSERT INTO qy_savepoint_current VALUES(?1,?2,?3) ON CONFLICT(role,world) DO UPDATE SET id=excluded.id",params![self.role()?,world,point_id])?;if self.content.maps.get(&self.map).is_some_and(|m|i(m,"WorldID")==world){notifications.push(self.r("SC_SAVEPOINT_UNLOCK",json!({"result":0,"savepoint_id":point_id}))?);notifications.push(self.r("SC_SAVEPOINT_SYNC",json!({"result":0,"savepoint_id":point_id}))?);}}effect=true;true},
+                "select_savepoint"=>{let point_id=positive(p(2))?;let point=rows(&self.content.systems["tables"],"p_functionalnpctable_main").iter().find(|r|i(r,"ID")==point_id&&i(r,"Type")==i(&self.content.systems["enums"]["FunctionalNPCType"],"SavePoint")).ok_or_else(||RuleViolation("Authored quest savepoint unavailable".into()))?;let point_map=i(point,"MapID");check(self.content.maps.contains_key(&point_map),"Savepoint map unavailable")?;let world=self.belong_world(point_map);check(world>0,"Savepoint world missing")?;if !p(1).is_empty(){check(self.belong_world(positive(p(1))?)==world,"Quest savepoint differs from specified world")?;}
+if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)",params![self.role()?,point_id])?;self.db()?.execute("INSERT INTO qy_savepoint_current VALUES(?1,?2,?3) ON CONFLICT(role,world) DO UPDATE SET id=excluded.id",params![self.role()?,world,point_id])?;if self.belong_world(self.map)==world{notifications.push(self.r("SC_SAVEPOINT_UNLOCK",json!({"result":0,"savepoint_id":point_id}))?);notifications.push(self.r("SC_SAVEPOINT_SYNC",json!({"result":0,"savepoint_id":point_id}))?);}}effect=true;true},
                 "stage_spawn_transform"=>{let map=positive(p(1))?;check(self.content.loadable.contains(&map),"Authored spawn map unavailable")?;let position=transform(p(2),false)?;let rotation=transform(p(3),true)?;if !applied{self.db()?.execute("INSERT INTO qy_quest_spawn VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,0) ON CONFLICT(role,map) DO UPDATE SET type=excluded.type,task=excluded.task,action=excluded.action,x=excluded.x,y=excluded.y,z=excluded.z,pitch=excluded.pitch,yaw=excluded.yaw,roll=excluded.roll,active=0",params![self.role()?,map,kind,task,id,position[0],position[1],position[2],rotation[0],rotation[1],rotation[2]])?;}effect=true;true},
                 "unlock_case"|"hide_case"=>{if !applied{notifications.extend(if op=="unlock_case"{self.case_unlock(positive(p(1))?)?}else{self.case_hide(positive(p(1))?)?});}effect=true;true},
                 "grant_case_clue"=>{if !applied{for clue in identifier_list(p(1))?{notifications.extend(self.case_grant_clue(clue)?);}}effect=true;true},
-                "wait_owned_case_clue"=>{check(p(2).is_empty(),"Case clue condition mode unavailable")?;let clues=identifier_list(p(1))?;let mut complete=true;for clue in clues{check(self.content.row("case_mechanics","p_casecluetable",clue).is_some(),"Authored clue condition unavailable")?;complete&=self.case_has_clue(clue)?;}complete},
+                "wait_owned_case_clue"=>{let mode=p(2);check(mode.is_empty()||mode=="1"||mode=="2","Case clue condition mode unavailable")?;let clues=identifier_list(p(1))?;let any_mode=mode=="2";let mut complete=!any_mode;for clue in clues{check(self.content.row("case_mechanics","p_casecluetable",clue).is_some(),"Authored clue condition unavailable")?;let owned=self.case_has_clue(clue)?;if any_mode{complete|=owned;}else{complete&=owned;}}complete},
                 "advance_case_task_stage"=>{if !applied{notifications.extend(self.case_advance_task(positive(p(1))?,positive(p(2))?)?);}effect=true;true},
                 "wait_finished_case_stage"=>self.case_finished_stage(positive(p(1))?,positive(p(2))?)?,
                 "wait_case_stage_identity"=>{let stage=positive(p(1))?;let definition=self.content.row("case_mechanics","p_casestagetable",stage).ok_or_else(||RuleViolation("Authored case stage unavailable".into()))?;self.case_finished_stage(i(definition,"CaseID"),stage)?},
@@ -558,7 +583,7 @@ if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)
                 "wait_task_gift"=>self.affinity_has_gift(kind,task,positive(p(1))?)?,
                 "wait_letter_read"=>self.letter_condition(positive(p(1))?,None)?,
                 "wait_letter_reply"=>self.letter_condition(positive(p(1))?,Some(nonnegative(p(2))?))?,
-                "wait_book_read"=>{let item=positive(p(1))?;check(self.content.table("collectibles","c_collectionbookcontenttable").iter().any(|r|i(r,"ItemID")==item),"Authored collection book unavailable")?;!query(self.db()?,"SELECT 1 AS present FROM qy_book_read WHERE role=?1 AND item=?2",params![self.role()?,item])?.is_empty()},
+                "wait_book_read"=>{let item=positive(p(1))?;let is_book=self.content.table("collectibles","c_collectionbookcontenttable").iter().any(|r|i(r,"ItemID")==item)||self.content.item(item).is_some_and(|d|i(d,"ShowType")==21);check(is_book,"Authored collection book unavailable")?;!query(self.db()?,"SELECT 1 AS present FROM qy_book_read WHERE role=?1 AND item=?2",params![self.role()?,item])?.is_empty()},
                 "wait_guide_complete"=>{let guide=positive(p(1))?;check(self.content.guide_steps.contains_key(&guide),"Authored guide unavailable")?;!query(self.db()?,"SELECT 1 AS present FROM qy_guide_state WHERE role=?1 AND guide=?2 AND completed=1",params![self.role()?,guide])?.is_empty()},
                 "wait_shop_purchase"=>{let shop=positive(p(1))?;check(self.shop_has_goods(shop),"Authored shop unavailable")?;self.shop_purchased(shop)?},
                 "wait_dungeon_victory"=>{let dungeon=positive(p(1))?;let count=positive(p(2))?;check(self.content.row("dungeons","p_repeatabledungeonstable",dungeon).is_some(),"Authored dungeon unavailable")?;self.dungeon_finish_count(dungeon)?>=count},
@@ -753,7 +778,7 @@ if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)
                 return Ok(out);
             }
             let server = i(a, "server_target_type");
-            if server == 46 {
+            if matches!(server, 4 | 46) {
                 return Ok(vec![reply(0, 0)?]);
             }
             let mut notifications = Vec::new();

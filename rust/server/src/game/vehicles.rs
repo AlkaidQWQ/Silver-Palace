@@ -28,9 +28,27 @@ impl Game {
     fn vehicle_equipped(&self) -> Result<Value> {
         let b = self.feature_bytes(&format!("vehicle_equipped_{}", self.role()?))?;
         if b.is_empty() {
+            let first = query(
+                self.db()?,
+                "SELECT uid FROM qy_vehicle WHERE role=?1 ORDER BY uid LIMIT 1",
+                [self.role()?],
+            )?;
+            if let Some(row) = first.first() {
+                let owned = self.vehicle(i(row, "uid"))?;
+                if let Some(&skin) = super::economy::numbers(&owned, "skin_ids").first() {
+                    return Ok(json!({
+                        "uid": i(&owned, "uid"),
+                        "id": i(&owned, "id"),
+                        "skin_id": skin
+                    }));
+                }
+            }
             return Ok(json!({}));
         }
         let v: Value = serde_json::from_slice(&b)?;
+        if v.as_object().is_some_and(|o| o.is_empty()) {
+            return Ok(json!({}));
+        }
         ensure!(
             v.as_object().is_some_and(|v| v.len() == 3
                 && ["uid", "id", "skin_id"]
@@ -77,8 +95,7 @@ impl Game {
                 let key = format!("vehicle_equipped_{}", self.role()?);
                 let mut valid = uid == 0 && skin == 0;
                 if valid {
-                    self.db()?
-                        .execute("DELETE FROM local_feature_setting WHERE name=?1", [key])?;
+                    self.set_feature_bytes(&key, b"{}")?;
                 } else {
                     let row = query(
                         self.db()?,

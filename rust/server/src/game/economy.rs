@@ -716,7 +716,11 @@ impl Game {
         changes.push(self.r("SC_ITEM_BAG_CHANGE_NTF",json!({"reason":reason,"items":[{"item_id":item,"item_num":held+count,"is_new":held==0}]}))?);
         Ok(())
     }
-    fn add_team_experience(&self, amount: i64, changes: &mut Vec<Envelope>) -> Result<()> {
+    pub(super) fn add_team_experience(
+        &self,
+        amount: i64,
+        changes: &mut Vec<Envelope>,
+    ) -> Result<()> {
         let before = self.level()?;
         let mut level = i(&before, "team_level");
         let mut exp = i(&before, "team_exp")
@@ -744,15 +748,15 @@ impl Game {
             exp -= cost;
             level += 1;
         }
-        check(
-            exp <= i(
-                self.content
-                    .row("economy", "p_teamleveltable", level)
-                    .context("Team level missing")?,
-                "maximum_exp",
-            ),
-            "Team experience exceeds stored limit",
-        )?;
+        let max_exp = i(
+            self.content
+                .row("economy", "p_teamleveltable", level)
+                .context("Team level missing")?,
+            "maximum_exp",
+        );
+        if exp > max_exp {
+            exp = max_exp;
+        }
         self.db()?.execute(
             "UPDATE qy_progression SET level=?1,exp=?2 WHERE role=?3",
             params![level, exp, self.role()?],

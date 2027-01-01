@@ -19,12 +19,16 @@ try {
     $useVisualStudio = $false
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
-        $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($visualStudio)) {
-            $bundledCmake = Join-Path $visualStudio 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
-            if (Test-Path -LiteralPath $bundledCmake -PathType Leaf) {
-                $cmake = $bundledCmake
-                $useVisualStudio = $true
+        $visualStudios = & $vswhere -all -sort -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($LASTEXITCODE -eq 0 -and $visualStudios) {
+            foreach ($vsPath in @($visualStudios)) {
+                if ([string]::IsNullOrWhiteSpace($vsPath)) { continue }
+                $bundledCmake = Join-Path $vsPath 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+                if (Test-Path -LiteralPath $bundledCmake -PathType Leaf) {
+                    $cmake = $bundledCmake
+                    $useVisualStudio = $true
+                    break
+                }
             }
         }
     }

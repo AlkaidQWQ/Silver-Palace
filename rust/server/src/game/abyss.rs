@@ -140,10 +140,8 @@ impl Game {
         }))
     }
     fn abyss_play_id(&self) -> Result<i64> {
-        Ok(
-            ((crate::now() as i64 % 4_000_000_000) * 1000 + self.role()? % 1000)
-                .clamp(1, 4_294_967_295),
-        )
+        Ok(((crate::now() as i64 % 4_000_000) * 1000 + self.role()? % 1000)
+            .clamp(1, 4_294_967_295))
     }
     pub(super) fn abyss(&self, name: &str, r: &Value) -> Result<Option<Vec<Envelope>>> {
         let out = match name {
@@ -323,7 +321,7 @@ impl Game {
                             let threshold = i(task, "CostTime")
                                 .checked_mul(1000)
                                 .context("Abyss target time overflow")?;
-                            if total_ms < threshold {
+                            if total_ms <= threshold {
                                 star += 1;
                             }
                         }

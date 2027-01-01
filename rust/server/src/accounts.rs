@@ -105,7 +105,7 @@ impl Accounts {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", true)?;
         db.pragma_update(None, "journal_mode", "WAL")?;
-        db.pragma_update(None, "synchronous", "FULL")?;
+        db.pragma_update(None, "synchronous", "NORMAL")?;
         Ok(db)
     }
     pub fn normalize(name: &str) -> Result<(String, String)> {
@@ -348,12 +348,13 @@ impl Accounts {
         let db = Connection::open(self.profile_path(account))?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", true)?;
+        db.pragma_update(None, "synchronous", "NORMAL")?;
         Ok(db)
     }
     fn initialize_profile(&self, account: &Account) -> Result<()> {
         let mut db = self.profile(account)?;
         db.pragma_update(None, "journal_mode", "WAL")?;
-        db.pragma_update(None, "synchronous", "FULL")?;
+        db.pragma_update(None, "synchronous", "NORMAL")?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         ensure!(version <= 12, "Profile schema is newer than this runtime");
         if version == 12 {

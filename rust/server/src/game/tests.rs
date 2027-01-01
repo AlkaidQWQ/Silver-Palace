@@ -589,7 +589,9 @@ fn early_parallel_exit_restores_immutable_position_and_rejects_stale_coordinates
 fn case_ownership_clues_and_failed_compound_effect_are_durable() -> Result<()> {
     let mut env = TestGame::new()?;
     let game = &env.game;
-    assert!(game.case_unlock(1002)?.len() == 1);
+    let unlock_msgs = game.case_unlock(1002)?;
+    assert!(!unlock_msgs.is_empty());
+    assert!(game.case_finished_stage(1002, 1002102)?);
     assert!(game.case_grant_clue(1002201)?.len() == 1);
     assert!(game.case_has_clue(1002201)?);
     assert!(game.case_grant_clue(1002201)?.is_empty());
@@ -620,6 +622,18 @@ fn case_ownership_clues_and_failed_compound_effect_are_durable() -> Result<()> {
         before,
         query(env.game.db()?, "SELECT * FROM qy_case ORDER BY id", [])?
     );
+    // Single-node CluePutType=1 clues accept node_id=0 by resolving their sole authored UI node.
+    let put_zero = env.call(
+        "CS_CASE_CLUE_PUT",
+        json!({"clues":[{"clue_id":1002201,"node_id":0}]}),
+    )?;
+    assert_eq!(put_zero[0]["result"], 0);
+    assert_eq!(i(&put_zero[0]["clues"][0], "node_id"), 1002201);
+    env.game.case_grant_clue(1002202)?;
+    env.game.case_grant_clue(1002203)?;
+    let (msg, _) = env.game.admin_command("/case put 1002")?;
+    assert!(msg.contains("placed 2"), "{msg}");
+    assert!(env.game.case_finished_stage(1002, 1002103)?);
     env.game.case_hide(1002)?;
     let hidden = env.call("CS_CASE_DATA", json!({}))?;
     assert!(hidden[0].get("processing_case").is_none());
@@ -3427,5 +3441,729 @@ fn wanted_hotel_meta_credit_talent_shop_settlement_and_lock_picking() -> Result<
     assert_eq!(i(&info["info"]["pin_info"], "durability"), 100);
     assert_eq!(i(&info["info"]["pin_info"], "max_count"), 5);
     assert_eq!(i(&info["info"]["pin_info"], "max_durability"), 100);
+    Ok(())
+}
+
+#[test]
+fn tutorial_draw_guarantees_11041004_on_quest_11002_step_11002061() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute("DELETE FROM offline_quest WHERE role=?1 AND type=1 AND task=11002", [role])?;
+    env.game.db()?.execute("DELETE FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11002", [role])?;
+    env.game.quest_begin(1, 11002)?;
+    env.game.db()?.execute(
+        "UPDATE offline_quest SET step=11002061,activated=1,finished=0 WHERE role=?1 AND type=1 AND task=11002",
+        [role],
+    )?;
+    env.game.admin_command("/give 21100001 1")?;
+    let gacha = env.reply(
+        "CS_Do_Gacha_Req",
+        json!({"pool_id": 1001, "is_mult": false}),
+        "SC_Gacha_Result",
+    )?;
+    assert_eq!(gacha["result"], 0);
+    assert_eq!(env.game.owned(11041004)?, 1);
+    Ok(())
+}
+
+#[test]
+fn time_only_outside_buff_survives_sync_and_battle_until_clock_expiry() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    // Buff 1 is authored with DurationTime=300, DurationBattle=-1 (time-only, unlimited battles).
+    let mut changes = Vec::new();
+    env.game.apply_buffs(&[1], &mut changes)?;
+    let synced = env.reply("CS_BUFF_SYNC", json!({}), "SC_BUFF_SYNC")?;
+    assert_eq!(i(&synced, "result"), 0);
+    let data = rows(&synced, "data");
+    assert!(
+        data.iter()
+            .any(|b| i(b, "id") == 1 && i(b, "left_battle") == -1 && i(b, "left_time") > 0),
+        "time-only buff must remain active on login sync"
+    );
+
+    // Winning a battle must not decrement or delete a time-only buff (`left_battle == -1`).
+    let mut battle_out = Vec::new();
+    env.game.consume_battle_buffs(&mut battle_out)?;
+    assert!(
+        battle_out.is_empty(),
+        "time-only buff with remaining time must not expire after a battle"
+    );
+    let after_battle = env.reply("CS_BUFF_SYNC", json!({}), "SC_BUFF_SYNC")?;
+    assert!(
+        rows(&after_battle, "data")
+            .iter()
+            .any(|b| i(b, "id") == 1 && i(b, "left_battle") == -1),
+        "time-only buff must persist after battle completion"
+    );
+
+    // Once wall-clock time elapses past DurationTime, sync deletes the expired buff.
+    env.game.db()?.execute(
+        "UPDATE qy_buff SET attach_time=attach_time-400 WHERE role=?1 AND buff=1",
+        [role],
+    )?;
+    let expired = env.reply("CS_BUFF_SYNC", json!({}), "SC_BUFF_SYNC")?;
+    assert!(
+        rows(&expired, "data").is_empty(),
+        "elapsed time-only buff must be removed"
+    );
+    Ok(())
+}
+
+#[test]
+fn play_ids_do_not_saturate_sweep_notifies_and_abyss_exact_threshold_awards_star() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+
+    // 1) Dungeon play_id does not clamp to u32::MAX, and sweep emits SC_DUNGEONS_DATA_NTF.
+    let entered = env.reply(
+        "CS_DUNGEONS_ENTER",
+        json!({"dungeons_id": 207004u64, "reward_select_drop_id": 606001, "continuous_times": 1}),
+        "SC_DUNGEONS_ENTER",
+    )?;
+    assert_eq!(i(&entered, "result"), 0);
+    let dungeon_play_id: i64 = env.game.db()?.query_row(
+        "SELECT play_id FROM qy_dungeon_active WHERE role=?1",
+        [role],
+        |r| r.get(0),
+    )?;
+    assert!(
+        (1..4_294_967_295).contains(&dungeon_play_id),
+        "dungeon play_id must not saturate to u32::MAX: got {dungeon_play_id}"
+    );
+    env.reply(
+        "CS_DUNGEONS_FINISH",
+        json!({"dungeons_id": 207004u64, "victory": true}),
+        "SC_DUNGEONS_FINISH",
+    )?;
+    let sweep_req = env.game.catalog().reply(
+        "CS_DUNGEONS_SWEEP_REQ",
+        &json!({"dungeons_id": 207004u64, "count": 1}),
+    )?;
+    let sweep_envelopes = env.game.process(sweep_req, 123456789, 31214)?;
+    let mut saw_sweep_rsp = false;
+    let mut saw_data_ntf = false;
+    for e in &sweep_envelopes {
+        let name = env.game.catalog().commands[&e.command()?].name.as_str();
+        if name == "SC_DUNGEONS_SWEEP_RSP" {
+            let body = env
+                .game
+                .catalog()
+                .decode(env.game.catalog().command_type(e.command()?)?, &e.body)?;
+            assert_eq!(i(&body, "result"), 0);
+            saw_sweep_rsp = true;
+        } else if name == "SC_DUNGEONS_DATA_NTF" {
+            saw_data_ntf = true;
+        }
+    }
+    assert!(saw_sweep_rsp && saw_data_ntf, "sweep must emit SC_DUNGEONS_DATA_NTF");
+
+    // 2) Wanted play_id does not saturate to u32::MAX.
+    let wanted = env.reply(
+        "CS_ENTER_WANTED",
+        json!({"id": 10101, "character_ids": []}),
+        "SC_ENTER_WANTED",
+    )?;
+    assert_eq!(i(&wanted, "result"), 0);
+    let wanted_play_id: i64 = env.game.db()?.query_row(
+        "SELECT play_id FROM qy_wanted_state WHERE role=?1",
+        [role],
+        |r| r.get(0),
+    )?;
+    assert!(
+        (1..4_294_967_295).contains(&wanted_play_id),
+        "wanted play_id must not saturate to u32::MAX: got {wanted_play_id}"
+    );
+    env.reply("CS_WANTED_LEAVE", json!({"wanted_id": 10101}), "SC_WANTED_LEAVE")?;
+
+    // 3) Abyss play_id does not saturate and finishing at exact CostTime*1000 still earns the star.
+    let tightest_ms = {
+        let layer_row = env
+            .game
+            .content
+            .table("abyss", "p_abysslayertable")
+            .iter()
+            .find(|r| i(r, "AbyssID") == 1000 && i(r, "LayerIndex") == 1)
+            .context("abyss 1000 layer 1 missing")?;
+        numbers(layer_row, "TargetTasks")
+            .into_iter()
+            .filter_map(|id| env.game.content.row("abyss", "p_abysstargettasktable", id))
+            .map(|r| i(r, "CostTime") * 1000)
+            .min()
+            .context("abyss layer 1 target tasks missing")?
+    };
+    let abyss_enter = env.reply(
+        "CS_REQ_ABYSS_ENTER",
+        json!({"abyss_id": 1000, "layer": 1, "room": 1}),
+        "SC_RES_ABYSS_ENTER",
+    )?;
+    assert_eq!(i(&abyss_enter, "result"), 0);
+    let progress = env.reply(
+        "CS_REQ_ABYSS_PROGRESS_UPDATE",
+        json!({"abyss_id": 1000, "layer": 1, "room": 1, "finish_time": tightest_ms as u64}),
+        "SC_RES_ABYSS_PROGRESS_UPDATE",
+    )?;
+    assert_eq!(i(&progress, "result"), 0);
+    let abyss_play_id = i(&progress, "play_id");
+    assert!(
+        (1..4_294_967_295).contains(&abyss_play_id),
+        "abyss play_id must not saturate to u32::MAX: got {abyss_play_id}"
+    );
+    let finished = env.reply(
+        "CS_REQ_ABYSS_FINISH",
+        json!({"abyss_id": 1000, "task_finish": [100101, 100102, 100103], "finish_reason": 0, "is_win": true}),
+        "SC_RES_ABYSS_FINISH",
+    )?;
+    assert_eq!(i(&finished, "result"), 0);
+    assert_eq!(
+        i(&finished, "cur_star"),
+        3,
+        "clearing at exact threshold millisecond must award all 3 stars"
+    );
+    Ok(())
+}
+
+#[test]
+fn collection_random_non_negative_and_dynamic_destroy_returns_full_item() -> Result<()> {
+    let mut env = TestGame::new()?;
+    for _ in 0..200 {
+        let pick = env.game.collection_random(7)?;
+        assert!(
+            (0..7).contains(&pick),
+            "collection_random must always return a non-negative index in 0..bound, got {pick}"
+        );
+    }
+    let container_template = {
+        let container = env
+            .game
+            .content
+            .table("collection", "p_collectiontable")
+            .iter()
+            .find(|r| i(r, "CollectionDropID") > 0 && flag(r, "AutoDestroy"))
+            .context("no authored container template")?;
+        i(container, "ID")
+    };
+    let uniq_id = {
+        let object = env
+            .game
+            .content
+            .table("collection", "p_worldcollectobjtable")
+            .iter()
+            .find(|r| i(r, "TemplateID") == container_template)
+            .context("no world container object")?;
+        i(object, "ID")
+    };
+    let opened = env.call("CS_COLLECTION_OPERATE", json!({"uniq_id": uniq_id, "op": 1}))?;
+    let spawned_uid = opened
+        .iter()
+        .find_map(|r| rows(r, "ntf_list").first().map(|item| i(item, "uniq_id")))
+        .context("container scatter did not spawn a child collectible")?;
+    let destroyed = env.reply(
+        "CS_COLLECTION_OPERATE",
+        json!({"uniq_id": spawned_uid, "op": 2}),
+        "SC_COLLECTION_OPERATE",
+    )?;
+    assert_eq!(i(&destroyed, "result"), 0);
+    assert_eq!(i(&destroyed["collection_item"], "uniq_id"), spawned_uid);
+    assert_eq!(i(&destroyed["collection_item"], "status"), 3);
+    assert!(
+        i(&destroyed["collection_item"], "cfg_id") > 0,
+        "dynamic destroy reply must include full collectible metadata"
+    );
+    Ok(())
+}
+
+#[test]
+fn battle_pause_log_report_and_fallback_attr_roundtrip() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let field = i(
+        env.game
+            .content
+            .table("catalog", "c_battlefieldsystemtable")
+            .first()
+            .context("battle field missing")?,
+        "ID",
+    );
+    let invalid = env
+        .game
+        .content
+        .enum_value("EBattleType", "ENM_BATTLE_TYPE_INVALID")?;
+    let max = env
+        .game
+        .content
+        .enum_value("EBattleType", "ENM_BATTLE_TYPE_MAX")?;
+    let kind = *env.game.catalog().enums["msg.EBattleType"]
+        .values()
+        .filter(|v| **v > invalid && **v < max)
+        .min()
+        .unwrap();
+    let source = env
+        .game
+        .content
+        .enum_value("EnmMonsterFromType", "EMONSTER_FROM_INVALID")?;
+
+    let entered = env.reply(
+        "CS_ENTER_BATTLE",
+        json!({"battle_type": kind, "battle_field_id": field, "battle_inst_id": 0, "monster_from_type": source, "battle_play_id": 77}),
+        "SC_ENTER_BATTLE",
+    )?;
+    assert_eq!(i(&entered, "ret"), 0);
+    let uid = entered["battle_uid"].as_u64().unwrap();
+
+    // Pausing an active battle succeeds; wrong UID fails.
+    let paused = env.reply(
+        "CS_PAUSE_BATTLE",
+        json!({"battle_uid": uid, "battle_type": kind, "battle_field_id": field, "pause": true, "time_stamp": 10}),
+        "SC_PAUSE_BATTLE",
+    )?;
+    assert_eq!(i(&paused, "result"), 0);
+    assert_eq!(paused["pause"], true);
+    let wrong_pause = env.reply(
+        "CS_PAUSE_BATTLE",
+        json!({"battle_uid": uid + 99, "battle_type": kind, "battle_field_id": field, "pause": true, "time_stamp": 10}),
+        "SC_PAUSE_BATTLE",
+    )?;
+    assert_ne!(i(&wrong_pause, "result"), 0);
+
+    // Battle log segments are cleanly acknowledged.
+    let logged = env.reply(
+        "CS_BATTLE_LOG_REPORT",
+        json!({"battle_uid": uid, "segment_id": 3}),
+        "SC_BATTLE_LOG_REPORT",
+    )?;
+    assert_eq!(i(&logged, "ret"), 0);
+    assert_eq!(i(&logged, "segment_id"), 3);
+
+    // Strict default rejects uncaptured AttributeID; fallback helper synthesizes valid encrypted row.
+    let definitions = rows(env.game.content.domain("battle_attributes"), "rows");
+    assert!(super::battle::resolve_battle_row(definitions, 999001, false).is_none());
+    let synth = super::battle::resolve_battle_row(definitions, 999001, true)
+        .context("fallback battle row must be synthesized")?;
+    assert_eq!(i(&synth, "AttributeID"), 999001);
+    let cipher = super::battle_codec::encrypt(
+        env.game.role()? as u64,
+        1,
+        999001,
+        &super::battle_codec::encode_row(&synth)?,
+    )?;
+    let plain = super::battle_codec::decrypt(env.game.role()? as u64, 1, 999001, &cipher)?;
+    let decoded = super::battle_codec::decode_row(&plain)?;
+    assert_eq!(i(&decoded, "AttributeID"), 999001);
+    assert!(i(&decoded, "MAXHP") > 0);
+    Ok(())
+}
+
+#[test]
+fn story_map_exit_clears_stale_registered_battle_instead_of_trapping_player() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+
+    // Place player inside parallel story dungeon 213001001001 at step 11004073 (exit to 100001001001).
+    env.game.map = 213001001001;
+    env.game.db()?.execute(
+        "UPDATE qy_player SET map=213001001001 WHERE id=?1",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "INSERT OR REPLACE INTO offline_quest VALUES(?1,1,11004,11004073,1,0)",
+        [role],
+    )?;
+
+    // Register a scripted story battle that transitions directly to cutscene without CS_LEAVE_BATTLE.
+    let invalid = env
+        .game
+        .content
+        .enum_value("EBattleType", "ENM_BATTLE_TYPE_INVALID")?;
+    let max = env
+        .game
+        .content
+        .enum_value("EBattleType", "ENM_BATTLE_TYPE_MAX")?;
+    let kind = *env.game.catalog().enums["msg.EBattleType"]
+        .values()
+        .filter(|v| **v > invalid && **v < max)
+        .min()
+        .unwrap();
+    let source = env
+        .game
+        .content
+        .enum_value("EnmMonsterFromType", "EMONSTER_FROM_INVALID")?;
+    let entered = env.reply(
+        "CS_ENTER_BATTLE",
+        json!({"battle_type": kind, "battle_field_id": 1000105, "battle_inst_id": 0, "monster_from_type": source, "battle_play_id": 21300301}),
+        "SC_ENTER_BATTLE",
+    )?;
+    assert_eq!(i(&entered, "ret"), 0);
+    assert!(env.game.battles.active());
+
+    // Authorized story exit to 100001001001 must clear the stale battle and admit the map exit.
+    let exit_map = env.reply(
+        "CS_ENTER_MAP",
+        json!({"role_id": role, "map_id": 100001001001u64}),
+        "SC_ENTER_MAP",
+    )?;
+    assert_eq!(i(&exit_map, "result"), 0);
+    assert!(!env.game.battles.active());
+    let fin = env.reply(
+        "CS_FIN_ENTER_MAP",
+        json!({"role_id": role, "map_id": 100001001001u64}),
+        "SC_FIN_ENTER_MAP",
+    )?;
+    assert_eq!(i(&fin, "result"), 0);
+    assert!(env.game.quest(1, 11004)?.unwrap().1);
+    Ok(())
+}
+
+#[test]
+fn proactive_map_and_dungeon_temporary_teams_load_from_authored_tables() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+
+    // 1. Story map 213001001001 (Quest 11004) carries MapTeamId=7 -> ENM_TMP_TEAM_TYPE_MAP must succeed.
+    env.game.map = 213001001001;
+    let map_kind = env
+        .game
+        .content
+        .enum_value("EnmTmpTeamType", "ENM_TMP_TEAM_TYPE_MAP")?;
+    let map_rsp = env.reply(
+        "CS_SET_TMP_TEAM_REQ",
+        json!({"team_type": map_kind, "team_src": {"src": 213001001001u64, "src_ext": 0}}),
+        "SC_SET_TMP_TEAM_RSP",
+    )?;
+    assert_eq!(i(&map_rsp, "result"), 0, "MapTeamId=7 must activate");
+    assert_eq!(i(&map_rsp["cur_team"]["team_data"], "team_id"), 7);
+    assert!(!rows(&map_rsp["cur_team"]["team_data"], "member_data").is_empty());
+
+    // 2. Character trial dungeon 301001 (group 30001, UnlockCondition=0) is open and TmpTeamID=1001001 activates.
+    env.game.map = 100001001001;
+    let entered = env.reply(
+        "CS_DUNGEONS_ENTER",
+        json!({"dungeons_id": 301001u64, "reward_select_drop_id": 0, "continuous_times": 1}),
+        "SC_DUNGEONS_ENTER",
+    )?;
+    assert_eq!(i(&entered, "result"), 0, "trial dungeon group 30001 must be open");
+    let dg_kind = env
+        .game
+        .content
+        .enum_value("EnmTmpTeamType", "ENM_TMP_TEAM_TYPE_DUNGEON")?;
+    let dg_rsp = env.reply(
+        "CS_SET_TMP_TEAM_REQ",
+        json!({"team_type": dg_kind, "team_src": {"src": 301001u64, "src_ext": 0}}),
+        "SC_SET_TMP_TEAM_RSP",
+    )?;
+    assert_eq!(i(&dg_rsp, "result"), 0, "dungeon TmpTeamID=1001001 must activate");
+    assert_eq!(i(&dg_rsp["cur_team"]["team_data"], "team_id"), 1001001);
+
+    // 3. Leaving a dungeon map back to city clears stale qy_dungeon_active so next dungeon never hits DUNGEONS_IN.
+    env.game.map = 203001001001;
+    let back = env.reply(
+        "CS_ENTER_MAP",
+        json!({"role_id": role, "map_id": 100001001001u64}),
+        "SC_ENTER_MAP",
+    )?;
+    assert_eq!(i(&back, "result"), 0);
+    let fin = env.reply(
+        "CS_FIN_ENTER_MAP",
+        json!({"role_id": role, "map_id": 100001001001u64}),
+        "SC_FIN_ENTER_MAP",
+    )?;
+    assert_eq!(i(&fin, "result"), 0);
+    let active = query(
+        env.game.db()?,
+        "SELECT dungeon FROM qy_dungeon_active WHERE role=?1",
+        [role],
+    )?;
+    assert!(active.is_empty(), "stale dungeon session must clear on city return");
+    Ok(())
+}
+
+#[test]
+fn proactive_case_stage_advance_4_clue_mode_2_and_book_21800001_work() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+
+    // 1. Main Story Case 1006: stages 1006104..1006108 have StageAdvanceType=4 and CluePutType=2.
+    env.game.case_unlock(1006)?;
+    env.game.case_advance_task(1006, 1006102)?;
+    for clue in 1006201..=1006203 {
+        env.game.case_grant_clue(clue)?;
+        let put = env.reply(
+            "CS_CASE_CLUE_PUT",
+            json!({"clues": [{"clue_id": clue, "node_id": 0}]}),
+            "SC_CASE_CLUE_PUT",
+        )?;
+        assert_eq!(i(&put, "result"), 0);
+    }
+    assert!(env.game.case_finished_stage(1006, 1006103)?);
+    env.game.case_advance_task(1006, 10061030)?;
+    for clue in 1006204..=1006212 {
+        env.game.case_grant_clue(clue)?;
+        let put = env.reply(
+            "CS_CASE_CLUE_PUT",
+            json!({"clues": [{"clue_id": clue, "node_id": 0}]}),
+            "SC_CASE_CLUE_PUT",
+        )?;
+        assert_eq!(i(&put, "result"), 0);
+    }
+    assert!(
+        env.game.case_finished_stage(1006, 1006108)?,
+        "StageAdvanceType=4 must advance Case 1006 through 1006108"
+    );
+
+    // 2. st=17 (wait_owned_case_clue) with mode p2='2' (OR) in Quest 81607 step 81607002.
+    env.game.db()?.execute("DELETE FROM offline_quest", [])?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,81607,81607002,1,0)",
+        [role],
+    )?;
+    env.game.case_unlock(2018)?;
+    env.game.case_grant_clue(2018205)?;
+    env.game.quest_pump()?;
+    let progressed = query(
+        env.game.db()?,
+        "SELECT progress FROM offline_quest_action WHERE role=?1 AND type=1 AND task=81607 AND action=8160700200",
+        [role],
+    )?;
+    assert_eq!(progressed.first().map(|r| i(r, "progress")), Some(1));
+
+    // 3. st=27 (wait_book_read) + CS_URBAN_MEMORY_READ_BOOK_REQUEST for ShowType=21 item 21800001 (Quest 41004).
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,41004,41004007,1,0)",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_inventory VALUES(?1,21800001,1) ON CONFLICT(role,item) DO UPDATE SET count=1",
+        [role],
+    )?;
+    let read_rsp = env.reply(
+        "CS_URBAN_MEMORY_READ_BOOK_REQUEST",
+        json!({"book_item_id": 21800001}),
+        "SC_URBAN_MEMORY_READ_BOOK_RESPONSE",
+    )?;
+    assert_eq!(i(&read_rsp, "result"), 0);
+    env.game.quest_pump()?;
+    let book_prog = query(
+        env.game.db()?,
+        "SELECT progress FROM offline_quest_action WHERE role=?1 AND type=1 AND task=41004 AND action=4100400700",
+        [role],
+    )?;
+    assert_eq!(book_prog.first().map(|r| i(r, "progress")), Some(1));
+    Ok(())
+}
+
+#[test]
+fn proactive_st4_travel_battle_eviction_lockpicking_and_liquid_collect_work() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+
+    // 1. st=4 map transition (Quest 11008 step 1100775: MapID=214 -> target 214001001001).
+    env.game.db()?.execute("DELETE FROM offline_quest", [])?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,11008,1100775,1,0)",
+        [role],
+    )?;
+    let enter_214 = env.reply(
+        "CS_ENTER_MAP",
+        json!({"role_id": role, "map_id": 214001001001u64}),
+        "SC_ENTER_MAP",
+    )?;
+    assert_eq!(i(&enter_214, "result"), 0, "st=4 story transition must be authorized");
+    let fin_214 = env.reply(
+        "CS_FIN_ENTER_MAP",
+        json!({"role_id": role, "map_id": 214001001001u64}),
+        "SC_FIN_ENTER_MAP",
+    )?;
+    assert_eq!(i(&fin_214, "result"), 0);
+
+    // 2. Battle registration evicts oldest stale encounter beyond 16 instead of failing.
+    let field = i(
+        &env.game
+            .content
+            .table("catalog", "c_battlefieldsystemtable")[0],
+        "ID",
+    );
+    let invalid = env
+        .game
+        .content
+        .enum_value("EBattleType", "ENM_BATTLE_TYPE_INVALID")?;
+    let max = env
+        .game
+        .content
+        .enum_value("EBattleType", "ENM_BATTLE_TYPE_MAX")?;
+    let kind = *env.game.catalog().enums["msg.EBattleType"]
+        .values()
+        .filter(|v| **v > invalid && **v < max)
+        .min()
+        .unwrap();
+    let source = env
+        .game
+        .content
+        .enum_value("EnmMonsterFromType", "EMONSTER_FROM_INVALID")?;
+    for play in 1..=18u64 {
+        let rsp = env.reply(
+            "CS_ENTER_BATTLE",
+            json!({"battle_type": kind, "battle_field_id": field, "battle_inst_id": 0, "monster_from_type": source, "battle_play_id": play}),
+            "SC_ENTER_BATTLE",
+        )?;
+        assert_eq!(i(&rsp, "ret"), 0, "battle {play} must succeed via eviction");
+    }
+
+    // 3. CS_LOCK_PICKING_DATA_REQ responds cleanly.
+    let lp = env.reply("CS_LOCK_PICKING_DATA_REQ", json!({}), "SC_LOCK_PICKING_DATA_RSP")?;
+    assert_eq!(i(&lp, "result"), 0);
+
+    // 4. Silver-liquid world object (template 2020021, LiquidValue=[1, 5000]) collects cleanly.
+    let liq = env.reply(
+        "CS_COLLECTION_OPERATE",
+        json!({"uniq_id": 100121001u64, "op": 1}),
+        "SC_COLLECTION_OPERATE",
+    )?;
+    assert_eq!(i(&liq, "result"), 0);
+    Ok(())
+}
+
+#[test]
+fn savepoint_unlock_sync_and_empty_scattered_child_succeed() -> Result<()> {
+    let mut env = TestGame::new()?;
+    env.game.map = 100001001001;
+    env.game.phase = Phase::Entered;
+
+    // 1. Same-world savepoint unlock + sync succeeds even with stale/absent offline_position (no 207).
+    let sp_unlock = env.reply(
+        "CS_SAVEPOINT_UNLOCK",
+        json!({"savepoint_id": 17020023u64}),
+        "SC_SAVEPOINT_UNLOCK",
+    )?;
+    assert_eq!(i(&sp_unlock, "result"), 0);
+    let sp_sync = env.reply(
+        "CS_SAVEPOINT_SYNC",
+        json!({"savepoint_id": 17020023u64}),
+        "SC_SAVEPOINT_SYNC",
+    )?;
+    assert_eq!(i(&sp_sync, "result"), 0);
+
+    // 2. Scattered chest child without authored DropID (e.g. 12020) collects cleanly (no error 100).
+    let container_template = {
+        let c = env
+            .game
+            .content
+            .table("collection", "p_collectiontable")
+            .iter()
+            .find(|r| i(r, "CollectionDropID") == 9001 && flag(r, "AutoDestroy"))
+            .context("no 9001 container template")?;
+        i(c, "ID")
+    };
+    let container_uid = {
+        let o = env
+            .game
+            .content
+            .table("collection", "p_worldcollectobjtable")
+            .iter()
+            .find(|o| {
+                i(o, "TemplateID") == container_template
+                    && env.game.collection_status(i(o, "ID")).unwrap_or(0) == 1
+            })
+            .context("no unlocked 9001 container placement")?;
+        i(o, "ID")
+    };
+    let scattered = env.call(
+        "CS_COLLECTION_OPERATE",
+        json!({"uniq_id": container_uid, "op": 1}),
+    )?;
+    let empty_child_uid = scattered
+        .iter()
+        .find_map(|m| {
+            rows(m, "ntf_list")
+                .iter()
+                .find(|c| {
+                    env.game
+                        .content
+                        .row("collection", "p_collectiontable", i(c, "cfg_id"))
+                        .is_some_and(|t| numbers(t, "DropID").is_empty())
+                })
+                .map(|c| i(c, "uniq_id"))
+        })
+        .context("expected scattered child without DropID")?;
+    let empty_pick = env.reply(
+        "CS_COLLECTION_OPERATE",
+        json!({"uniq_id": empty_child_uid, "op": 1}),
+        "SC_COLLECTION_OPERATE",
+    )?;
+    assert_eq!(i(&empty_pick, "result"), 0);
+    assert_eq!(i(&empty_pick["collection_item"], "status"), 3);
+
+    // 3. Lock-picking action with durability consumption persists cleanly (4-param SQL, no rusqlite error).
+    if let Some(lock_row) = env
+        .game
+        .content
+        .table("collection", "p_lockinstancetable")
+        .iter()
+        .find(|r| flag(r, "IsConsumeLockPin"))
+    {
+        let lock_id = i(lock_row, "ID");
+        let picked = env.reply(
+            "CS_LOCK_PICKING_ACTION_REQ",
+            json!({"lock_instance_id": lock_id, "durability_consume": 25, "is_success": false}),
+            "SC_LOCK_PICKING_ACTION_RSP",
+        )?;
+        assert_eq!(i(&picked, "result"), 0);
+        assert_eq!(i(&picked["info"]["pin_info"], "durability"), 75);
+    }
+
+    // 4. Affinity level reward clamps stackable items at HoldLimit instead of rejecting with FORBIDDEN.
+    env.game.admin_command("/give all characters")?;
+    let _ = env.reply("CS_REQ_AFFINITY_INFO", json!({}), "SC_RES_AFFINITY_INFO")?;
+    let companion = env
+        .game
+        .characters()?
+        .into_iter()
+        .find(|c| {
+            let cid = i(c, "character_id");
+            env.game
+                .content
+                .table("affinity", "p_affinitylevel")
+                .iter()
+                .any(|r| i(r, "CharacterID") == cid && i(r, "Level") == 2)
+        })
+        .context("expected companion with affinity levels")?;
+    let char_uid = i(&companion, "inst_id");
+    let char_id = i(&companion, "character_id");
+    let raw_aff = query(
+        env.game.db()?,
+        "SELECT data FROM qy_affinity WHERE role=?1 AND uid=?2",
+        params![env.game.role()?, char_uid],
+    )?;
+    let mut aff_data = env
+        .game
+        .catalog()
+        .decode("msg.AffinityInfo", &blob(&raw_aff[0]["data"])?)?;
+    aff_data["level"] = json!(2);
+    aff_data["claimed_reward_level"] = json!(0);
+    env.game.affinity_save(&aff_data)?;
+    for row in env
+        .game
+        .content
+        .table("affinity", "p_affinitylevel")
+        .iter()
+        .filter(|r| i(r, "CharacterID") == char_id && (1..=2).contains(&i(r, "Level")))
+    {
+        for (item, _) in super::progression::reward_pairs(row, "Reward")? {
+            if let Some(d) = env.game.content.item(item)
+                && i(d, "UseType") == 0
+                && env.game.content.currency(item).is_none()
+            {
+                let limit = i(d, "HoldLimit");
+                env.game.db()?.execute(
+                    "INSERT INTO offline_inventory VALUES(?1,?2,?3) ON CONFLICT(role,item) DO UPDATE SET count=excluded.count",
+                    params![env.game.role()?, item, limit],
+                )?;
+            }
+        }
+    }
+    let aff_rsp = env.reply(
+        "CS_REQ_AFFINITY_REWARD",
+        json!({"char_uid": char_uid}),
+        "SC_RES_AFFINITY_REWARD",
+    )?;
+    assert_eq!(i(&aff_rsp, "result"), 0, "affinity reward must clamp overflow at HoldLimit");
     Ok(())
 }

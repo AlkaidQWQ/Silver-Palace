@@ -56,12 +56,6 @@ impl Game {
         self.content
             .row("dungeons", "p_repeatabledungeonsgrouptable", id)
     }
-    fn dungeon_hidden_group(&self, id: i64) -> bool {
-        self.content
-            .table("dungeons", "c_repeatabledungeonsgrouptable")
-            .iter()
-            .any(|r| i(r, "ID") == id && flag(r, "bHidden"))
-    }
     fn dungeon_day(&self) -> Result<String> {
         let offset = i(self.content.domain("events_policy"), "reset_offset_minutes");
         Ok(super::gacha::day(crate::now() as i64, offset))
@@ -138,9 +132,8 @@ impl Game {
         if flag(group, "bAutoUnlock") {
             return Ok(2);
         }
-        // Hidden world dungeon groups without an authored unlock condition
-        // (the world-level boss list) are treated as open by this local policy.
-        if self.dungeon_hidden_group(group_id) && i(group, "UnlockCondition") == 0 {
+        let cond = i(group, "UnlockCondition");
+        if cond == 0 || self.has_unlock("condition", cond)? {
             return Ok(2);
         }
         Ok(0)
@@ -183,6 +176,12 @@ impl Game {
             "UPDATE qy_energy SET stamina=stamina-?1,anchor=CASE WHEN stamina>=?2 THEN ?3 ELSE anchor END WHERE role=?4",
             params![cost, capacity, now, role],
         )?;
+        let spent_key = format!("stamina_spent_{role}");
+        let prior_spent: i64 = std::str::from_utf8(&self.feature_bytes(&spent_key)?)
+            .ok()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        self.set_feature_bytes(&spent_key, (prior_spent.saturating_add(cost)).to_string().as_bytes())?;
         out.push(self.r(
             "SC_PLAYER_ATTR_UPDATE_NTF",
             json!({"update_attrs":self.energy()?.1}),
@@ -241,7 +240,7 @@ impl Game {
             }
             return Err(e);
         }
-        let play_id = ((crate::now() as i64 % 4_000_000_000) * 1000 + self.role()? % 1000)
+        let play_id = ((crate::now() as i64 % 4_000_000) * 1000 + self.role()? % 1000)
             .clamp(1, 4_294_967_295);
         self.db()?.execute(
             "INSERT INTO qy_dungeon_active VALUES(?1,?2,?3,?4,0,?5,?6)",
@@ -315,7 +314,8 @@ impl Game {
             let granted = if odds >= 10_000 {
                 true
             } else if odds > 0 {
-                self.dungeon_roll(role, drop, i(row, "GroupID"), 10_000) < odds
+                let salt = i(row, "GroupID").wrapping_mul(31).wrapping_add(i(row, "ID")).wrapping_add(item);
+                self.dungeon_roll(role, drop, salt, 10_000) < odds
             } else {
                 false
             };
@@ -738,7 +738,17 @@ impl Game {
                     let reason =
                         self.content.enum_value("EnmItemReason", "ENM_ITEM_CHANGE_DUNGEONS_END")?;
                     let source = format!("dungeon-sweep:{id}:{}", crate::now());
-                    let drop = self.dungeon_drops(row).first().copied().unwrap_or(0);
+                    let selected_drop = query(
+                        self.db()?,
+                        "SELECT drop_id FROM qy_dungeon_select WHERE role=?1 AND dungeon=?2",
+                        params![self.role()?, id],
+                    )?
+                    .first()
+                    .map(|r| i(r, "drop_id"))
+                    .filter(|d| *d > 0 && self.dungeon_drops(row).contains(d));
+                    let drop = selected_drop
+                        .or_else(|| self.dungeon_drops(row).first().copied())
+                        .unwrap_or(0);
                     let rewards = self.dungeon_rewards(&source, drop, count, reason, &mut changes)?;
                     self.db()?.execute(
                         "INSERT INTO qy_dungeon_finish VALUES(?1,?2,?3) ON CONFLICT(role,dungeon) DO UPDATE SET count=count+excluded.count",
@@ -752,7 +762,13 @@ impl Game {
                         )?;
                     }
                     let remaining = self.dungeon_remaining_for(type_id, type_row)?;
+                    let new_count = self.dungeon_finish_count(id)?;
                     out.extend(changes);
+                    let mut ntf = json!({"info":[],"finish_count":[{"id":id,"count":new_count}]});
+                    if self.dungeon_limit_period(type_row)?.is_some() {
+                        ntf["info"] = json!([self.dungeon_type_counts(type_id, type_row)?]);
+                    }
+                    out.push(self.r("SC_DUNGEONS_DATA_NTF", ntf)?);
                     Ok(json!({"result":0,"dungeons_id":id,"remain_count":remaining,"reward_list":rewards}))
                 });
                 match result {

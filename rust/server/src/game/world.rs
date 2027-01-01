@@ -372,7 +372,7 @@ impl Game {
         ensure!(
             reported == self.map
                 || self.content.loadable.contains(&reported)
-                    && i(actual, "WorldID") == i(incoming, "WorldID")
+                    && self.belong_world(self.map) == self.belong_world(reported)
                     && actual["LevelPath"] == incoming["LevelPath"]
                     && actual["LevelPath"].as_str().is_some_and(|s| !s.is_empty())
                     && !flag(incoming, "bClientOnly")

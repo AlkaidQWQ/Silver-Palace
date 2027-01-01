@@ -7,6 +7,7 @@
       "id": 1001,
       "activity": 0,
       "currencies": [
+        21100001,
         21100002
       ],
       "single_cost": 1,
@@ -360,6 +361,7 @@
       "id": 1002,
       "activity": 0,
       "currencies": [
+        21100001,
         21100002
       ],
       "single_cost": 1,
@@ -712,7 +714,8 @@
       "id": 2001,
       "activity": 0,
       "currencies": [
-        21100002
+        21100002,
+        21100001
       ],
       "single_cost": 1,
       "ten_cost": 10,
@@ -1077,7 +1080,8 @@
       "id": 3001,
       "activity": 0,
       "currencies": [
-        21100002
+        21100002,
+        21100001
       ],
       "single_cost": 1,
       "ten_cost": 10,
@@ -1436,6 +1440,7 @@
       "id": 4001,
       "activity": 0,
       "currencies": [
+        21100001,
         21100002
       ],
       "single_cost": 1,
@@ -1789,7 +1794,8 @@
       "id": 2002,
       "activity": 0,
       "currencies": [
-        21100002
+        21100002,
+        21100001
       ],
       "single_cost": 1,
       "ten_cost": 10,
@@ -2154,7 +2160,8 @@
       "id": 3002,
       "activity": 0,
       "currencies": [
-        21100002
+        21100002,
+        21100001
       ],
       "single_cost": 1,
       "ten_cost": 10,
