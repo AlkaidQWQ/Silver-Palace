@@ -68,9 +68,9 @@ Sidebar pages:
 
 Every action is mirrored into the target's in-game Qyokala Bot conversation.
 A character that is currently online sees new items after its next login.
-Refine and ending effects are written into the equipment payload; the server
-attribute calculator still expects pristine instances, so equip them after a
-re-login or keep refine at 0 if a worn piece causes request errors.
+Refine levels and ending effects (enchant slots) are written into the equipment
+payload and folded into the server attribute calculator from the authored
+refine curves and enchant tables, so refined/enchanted gear can be worn directly.
 
 New console commands (also usable in game chat): `/charset <character_id>
 level <n>|talents|constellation`, `/motive <id> [level] [break] [refine]`,

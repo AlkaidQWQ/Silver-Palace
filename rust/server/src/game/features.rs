@@ -52,7 +52,7 @@ impl Game {
                 v["material_switch_state"] = json!(false);
             }
             "SC_BIG_MONTH_CARD_PERIOD_RSP" => v["period"] = json!({}),
-            "SC_LOCK_PICKING_DATA_RSP" | "SC_BLINDBOX_ACTIVITY_DATA_RSP" => v["info"] = json!({}),
+            "SC_BLINDBOX_ACTIVITY_DATA_RSP" => v["info"] = json!({}),
             "SC_WANTED_GEM_CHAIN_RSP" => v["gem_chain"] = json!({}),
             "SC_FRIEND_SETTING_LIST_RSP" => {
                 let mut settings = Vec::new();

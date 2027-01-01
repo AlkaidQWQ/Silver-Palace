@@ -3152,3 +3152,280 @@ fn abyss_challenge_finish_stars_rewards_and_satisfies_type_43() -> Result<()> {
     assert_eq!(i(&step[0], "step"), 41008005);
     Ok(())
 }
+
+#[test]
+fn worn_refined_and_enchanted_equipment_folds_authored_modifiers_into_attributes() -> Result<()> {
+    let mut env = TestGame::new()?;
+    env.game
+        .admin_command("/epiphany 72500030 refine 3 enchant 1 2 enchant 2 4")?;
+    env.game.admin_command("/implement 71201011 refine 2")?;
+    let roster = env.game.characters()?;
+    let starter = roster.first().context("starter character missing")?;
+    let character = i(starter, "inst_id");
+    let char_id = i(starter, "character_id");
+    env.game
+        .admin_command(&format!("/charset {char_id} level 30"))?;
+
+    let enchant_only = env.game.equipment_modifier_rows(&[json!({
+        "tid": 72805175,
+        "refine_level_array": [0,0,0,0,0],
+        "enchant_data": {"slots": [{"id":1,"level":2},{"id":2,"level":4},{"id":0,"level":0},{"id":0,"level":0}]}
+    })])?;
+    let find = |rows: &[Value], kind: i64| {
+        rows.iter()
+            .find(|r| i(r, "attrib_type") == kind)
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(i(&find(&enchant_only, 101), "total_add"), 5_340_000);
+    assert_eq!(i(&find(&enchant_only, 102), "total_add"), 850_000);
+
+    let refine_only = env.game.equipment_modifier_rows(&[json!({
+        "tid": 71201011,
+        "refine_level_array": [2],
+        "enchant_data": {"slots": []}
+    })])?;
+    assert_eq!(i(&find(&refine_only, 102), "total_add"), 192_000);
+
+    let instances = env.game.instances(true)?;
+    let epiphany = instances
+        .iter()
+        .find(|e| i(e, "tid") == 72500030)
+        .context("granted epiphany missing")?;
+    let implement = instances
+        .iter()
+        .find(|e| i(e, "tid") == 71201011)
+        .context("granted implement missing")?;
+    for e in [epiphany, implement] {
+        let reply = env.reply(
+            "CS_EQUIPMENT_WEAR",
+            json!({"owner_uid": character, "uid": i(e, "uid")}),
+            "SC_EQUIPMENT_WEAR",
+        )?;
+        assert_eq!(
+            reply["result"], 0,
+            "refined/enchanted gear must be wearable"
+        );
+    }
+    let attributes = env.reply(
+        "CS_OUTSIDE_ATTRIB_QUERY",
+        json!({"inst_id": [character]}),
+        "SC_OUTSIDE_ATTRIB_QUERY",
+    )?;
+    assert_eq!(attributes["result"], 0);
+    let list = attributes["data"][0]["attrib_data"]
+        .as_array()
+        .context("attrib_data missing")?;
+    let row = |kind: i64| {
+        list.iter()
+            .find(|r| i(r, "attrib_type") == kind)
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    assert!(i(&row(101), "total_add") >= 5_340_000);
+    assert!(i(&row(102), "total_add") >= 1_042_000);
+    Ok(())
+}
+
+#[test]
+fn wanted_hotel_meta_credit_talent_shop_settlement_and_lock_picking() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+
+    env.game.admin_command("/give 31000003 60")?;
+    let talent = env.reply("CS_WANTED_TALENT_REQ", json!({}), "SC_WANTED_TALENT_RSP")?;
+    assert_eq!(i(&talent, "result"), 0);
+    let trees = rows(&talent, "talent_list");
+    assert_eq!(trees.len(), 1);
+    assert_eq!(i(&trees[0], "points"), 60);
+    let activated = env.reply(
+        "CS_WANTED_TALENT_ACTIVE_REQ",
+        json!({"node_id": 1101}),
+        "SC_WANTED_TALENT_ACTIVE_RSP",
+    )?;
+    assert_eq!(i(&activated, "result"), 0);
+    let locked = env.reply(
+        "CS_WANTED_TALENT_ACTIVE_REQ",
+        json!({"node_id": 1102}),
+        "SC_WANTED_TALENT_ACTIVE_RSP",
+    )?;
+    assert_ne!(i(&locked, "result"), 0);
+    let reset = env.reply(
+        "CS_WANTED_TALENT_RESET_REQ",
+        json!({"talent_id": 1}),
+        "SC_WANTED_TALENT_RESET_RSP",
+    )?;
+    assert_eq!(i(&reset, "result"), 0);
+    assert_eq!(i(&reset["talent"], "points"), 60);
+    assert_eq!(i(&reset["talent"], "points_used"), 0);
+
+    env.game.admin_command("/give 31000004 600")?;
+    let credit = env.reply("CS_WANTED_CREDIT_DATA", json!({}), "SC_WANTED_CREDIT_DATA")?;
+    assert_eq!(i(&credit, "result"), 0);
+    assert_eq!(i(&credit, "weekly_credit"), 600);
+    assert_eq!(i(&credit, "credit_max_week"), 3000);
+    assert_eq!(i(&credit, "credit_group_id"), 1);
+    let claim = env.reply(
+        "CS_WANTED_CREDIT_CLAIM",
+        json!({"award_id": 101}),
+        "SC_WANTED_CREDIT_CLAIM",
+    )?;
+    assert_eq!(i(&claim, "result"), 0);
+    let duplicate = env.reply(
+        "CS_WANTED_CREDIT_CLAIM",
+        json!({"award_id": 101}),
+        "SC_WANTED_CREDIT_CLAIM",
+    )?;
+    assert_ne!(i(&duplicate, "result"), 0);
+    let unreached = env.reply(
+        "CS_WANTED_CREDIT_CLAIM",
+        json!({"award_id": 102}),
+        "SC_WANTED_CREDIT_CLAIM",
+    )?;
+    assert_ne!(i(&unreached, "result"), 0);
+    let claimed: i64 = env.game.db()?.query_row(
+        "SELECT COUNT(*) FROM qy_wanted_credit_claim WHERE role=?1 AND award=101",
+        [role],
+        |r| r.get(0),
+    )?;
+    assert_eq!(claimed, 1);
+
+    let switch = env.reply(
+        "CS_WANTED_WP_SWITCH_SET_REQ",
+        json!({"id": 1, "value": 1}),
+        "SC_WANTED_WP_SWITCH_SET_RSP",
+    )?;
+    assert_eq!(i(&switch, "result"), 0);
+    assert_eq!(i(&switch, "value"), 1);
+    let switches = env.reply(
+        "CS_WANTED_WP_SWITCH_QUERY_REQ",
+        json!({}),
+        "SC_WANTED_WP_SWITCH_QUERY_RSP",
+    )?;
+    assert_eq!(rows(&switches, "switches").len(), 3);
+    let drop = env.reply(
+        "CS_WANTED_CHOOSE_DROP_SET_REQ",
+        json!({"entry_id": 10101, "indexes": [2, 0]}),
+        "SC_WANTED_CHOOSE_DROP_SET_RSP",
+    )?;
+    assert_eq!(i(&drop, "result"), 0);
+    let queried = env.reply(
+        "CS_WANTED_CHOOSE_DROP_QUERY_REQ",
+        json!({"entry_id": 10101}),
+        "SC_WANTED_CHOOSE_DROP_QUERY_RSP",
+    )?;
+    assert_eq!(queried["choose_drops"][0]["indexes"], json!([0, 2]));
+
+    let entered = env.reply(
+        "CS_ENTER_WANTED",
+        json!({"id": 10101, "character_ids": []}),
+        "SC_ENTER_WANTED",
+    )?;
+    assert_eq!(i(&entered, "result"), 0);
+    let inside = env.reply("CS_WANTED_INSIDE_DATA", json!({}), "SC_WANTED_INSIDE_DATA")?;
+    assert_eq!(i(&inside, "result"), 0);
+    assert!(i(&inside["step_data"], "event_id") > 0);
+    assert!(!rows(&inside, "npc_list").is_empty());
+    assert_eq!(i(&inside, "max_step"), 8);
+    let shop = env.reply(
+        "CS_WANTED_SHOP_REQ",
+        json!({"shop_id": 101, "wanted_id": 10101}),
+        "SC_WANTED_SHOP_RES",
+    )?;
+    assert_eq!(i(&shop, "result"), 0);
+    assert_eq!(rows(&shop["shop"], "goods_list").len(), 3);
+    let adventure = env.reply(
+        "CS_WANTED_ADVENTURE_CHANGE_REQ",
+        json!({"adventure_id": 100, "content_id": 10001, "dialog_id": 1010101, "wanted_id": 10101}),
+        "SC_WANTED_ADVENTURE_CHANGE_RES",
+    )?;
+    assert_eq!(i(&adventure, "result"), 0);
+
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        assert!(guard < 64, "hotel route did not settle");
+        let inside = env.reply("CS_WANTED_INSIDE_DATA", json!({}), "SC_WANTED_INSIDE_DATA")?;
+        assert_eq!(i(&inside, "result"), 0);
+        let step = inside["step_data"].clone();
+        let event_id = i(&step, "event_id");
+        let event = env
+            .game
+            .content
+            .row("wanted", "p_wantedpostereventtable", event_id)
+            .context("wanted event missing")?
+            .clone();
+        let door = i(&event, "DoorNpcId");
+        let npcs = rows(&inside, "npc_list").to_vec();
+        let max_step = i(&inside, "max_step");
+        if i(&step, "status") == 0 {
+            let target = npcs
+                .iter()
+                .find(|n| i(n, "id") != door)
+                .map(|n| i(n, "id"))
+                .unwrap_or(door);
+            let reply = env.reply(
+                "CS_WANTED_NPC_INTERACT_REQ",
+                json!({"npc_id": target}),
+                "SC_WANTED_NPC_INTERACT_RSP",
+            )?;
+            assert_eq!(i(&reply, "result"), 0);
+            continue;
+        }
+        if i(&step, "step") < max_step {
+            let reply = env.reply(
+                "CS_WANTED_NPC_INTERACT_REQ",
+                json!({"npc_id": door}),
+                "SC_WANTED_NPC_INTERACT_RSP",
+            )?;
+            assert_eq!(i(&reply, "result"), 0);
+            continue;
+        }
+        break;
+    }
+    let credit_before = i(
+        &env.reply("CS_WANTED_CREDIT_DATA", json!({}), "SC_WANTED_CREDIT_DATA")?,
+        "weekly_credit",
+    );
+    assert!(credit_before > 600, "step clears must add weekly credit");
+    let talent_before = env.reply("CS_WANTED_TALENT_REQ", json!({}), "SC_WANTED_TALENT_RSP")?;
+    assert!(
+        i(&rows(&talent_before, "talent_list")[0], "points") > 0,
+        "step clears must add talent points"
+    );
+
+    let over = env.reply(
+        "CS_WANTED_OVER",
+        json!({"wanted_id": 10101}),
+        "SC_WANTED_OVER",
+    )?;
+    assert_eq!(i(&over, "result"), 0);
+    assert!(flag(&over, "victory"));
+    assert_eq!(i(&over, "finish_count"), 1);
+    assert!(!rows(&over, "award_first").is_empty());
+    let count: i64 = env.game.db()?.query_row(
+        "SELECT count FROM qy_wanted_entry WHERE role=?1 AND entry=10101",
+        [role],
+        |r| r.get(0),
+    )?;
+    assert_eq!(count, 1);
+    let left = env.reply(
+        "CS_WANTED_LEAVE",
+        json!({"wanted_id": 10101}),
+        "SC_WANTED_LEAVE",
+    )?;
+    assert_eq!(i(&left, "result"), 0);
+
+    let info = env.reply(
+        "CS_LOCK_PICKING_DATA_REQ",
+        json!({}),
+        "SC_LOCK_PICKING_DATA_RSP",
+    )?;
+    assert_eq!(i(&info, "result"), 0);
+    assert_eq!(i(&info["info"]["pin_info"], "quality"), 1);
+    assert_eq!(i(&info["info"]["pin_info"], "count"), 5);
+    assert_eq!(i(&info["info"]["pin_info"], "durability"), 100);
+    assert_eq!(i(&info["info"]["pin_info"], "max_count"), 5);
+    assert_eq!(i(&info["info"]["pin_info"], "max_durability"), 100);
+    Ok(())
+}

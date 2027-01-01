@@ -33,7 +33,7 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
-fn week_start(day: &str) -> Result<String> {
+pub(super) fn week_start(day: &str) -> Result<String> {
     let y: i64 = day[0..4].parse()?;
     let m: i64 = day[4..6].parse()?;
     let d: i64 = day[6..8].parse()?;

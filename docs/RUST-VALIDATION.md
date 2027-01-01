@@ -173,6 +173,15 @@ behavior is substituted.
 
 The full official campaign, damage/settlement, every item effect, all menu
 mechanics, native UI deployment, subtitles and in-game results are **unverified**.
+
+The 2027-01-01 additions cover worn equipment refine/enchant attribute folding
+(reconstructed against all 1,455 stored equipment profiles and exercised through
+`CS_EQUIPMENT_WEAR` + `CS_OUTSIDE_ATTRIB_QUERY`), the Hilbert's Hotel route
+step/NPC loop with step awards, first-clear settlement, talent tree, weekly
+credit milestones, switches, choose-drop presets, shops and adventures, and the
+persistent lock-picking profile. The workspace test suite reports 84 passing
+tests (`cargo test --workspace --locked`); these are backend checks, not live
+client verification.
 The existing backend's explicit unavailable/template-only paths remain bounded
 as described in [parity](RUST-PARITY.md). Equivalent-workload latency/memory
 measurements have not been made; no performance gain is claimed.

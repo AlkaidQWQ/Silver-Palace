@@ -334,6 +334,23 @@ impl Game {
             chain.remove(&id);
             return Ok(());
         }
+        if u == self.effect("WantedTalentPoint") || u == self.effect("AddWantedCredit") {
+            return check(
+                flag(d, "AutoUse")
+                    && (args.is_empty() || args.len() == 1 && (1..=1_000_000).contains(&id)),
+                "Invalid wanted progress item",
+            );
+        }
+        if u == self.effect("AddBPExp") {
+            return check(
+                flag(d, "AutoUse")
+                    && self
+                        .content
+                        .row("wanted", "p_wantedposterseasontable", id)
+                        .is_some(),
+                "Wanted battle-pass season is unavailable",
+            );
+        }
         Err(RuleViolation(format!("Automatic item effect {u} is unavailable")).into())
     }
     pub fn grant_assets(
@@ -415,6 +432,29 @@ impl Game {
             let amount = id.checked_mul(count).context("Stamina amount overflow")?;
             self.add_stamina(amount, changes)?;
             self.asset_audit(source, item, count, self.owned(item)?)?;
+            return Ok(());
+        }
+        if flag(d, "AutoUse") && u == self.effect("WantedTalentPoint") {
+            let amount = id
+                .max(1)
+                .checked_mul(count)
+                .context("Talent point amount overflow")?;
+            let resulting = self.wanted_add_talent_points(amount, changes)?;
+            self.asset_audit(source, item, count, resulting)?;
+            return Ok(());
+        }
+        if flag(d, "AutoUse") && u == self.effect("AddWantedCredit") {
+            let amount = id
+                .max(1)
+                .checked_mul(count)
+                .context("Wanted credit overflow")?;
+            let resulting = self.wanted_add_credit(amount, changes)?;
+            self.asset_audit(source, item, count, resulting)?;
+            return Ok(());
+        }
+        if flag(d, "AutoUse") && u == self.effect("AddBPExp") {
+            self.wanted_add_battle_pass(id, count)?;
+            self.asset_audit(source, item, count, count)?;
             return Ok(());
         }
         if u == self.effect("AddBuffEffect") && flag(d, "AutoUse") {

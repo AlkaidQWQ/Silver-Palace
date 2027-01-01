@@ -554,26 +554,145 @@ impl Game {
         self.collection_unlock(UNLOCK_LOCK_PICKING, lock)
     }
 
+    fn lock_pin_definition(&self, quality: i64) -> Result<&Value> {
+        self.content
+            .table("lock_picking", "p_lockpintable")
+            .iter()
+            .find(|r| i(r, "Quality") == quality)
+            .or_else(|| self.content.table("lock_picking", "p_lockpintable").first())
+            .context("Lock pin definition missing")
+    }
+    // Persists the authored lock-picking profile and lazily recovers one pin
+    // per `RecoverInterval` seconds up to `MaxCount`.
+    fn lock_picking_info(&self) -> Result<Value> {
+        let role = self.role()?;
+        let now = crate::now() as i64;
+        let existing = query(
+            self.db()?,
+            "SELECT level,exp,pin_quality,pin_count,pin_durability,recover_at FROM qy_lock_picking WHERE role=?1",
+            [role],
+        )?
+        .into_iter()
+        .next();
+        let (level, exp, quality, count, durability, mut recover_at) =
+            existing.as_ref().map_or((1, 0, 1, None, None, 0), |r| {
+                (
+                    i(r, "level"),
+                    i(r, "exp"),
+                    i(r, "pin_quality"),
+                    Some(i(r, "pin_count")),
+                    Some(i(r, "pin_durability")),
+                    i(r, "recover_at"),
+                )
+            });
+        let definition = self.lock_pin_definition(quality)?.clone();
+        let max_count = i(&definition, "MaxCount").max(1);
+        let max_durability = i(&definition, "MaxDurability").max(1);
+        let interval = i(&definition, "RecoverInterval").max(1);
+        let mut count = count.unwrap_or(max_count).clamp(0, max_count);
+        let mut durability = durability
+            .unwrap_or(max_durability)
+            .clamp(0, max_durability);
+        let mut dirty = existing.is_none();
+        if count < max_count {
+            if recover_at == 0 {
+                recover_at = now + interval;
+                dirty = true;
+            } else if now >= recover_at {
+                let steps = 1 + (now - recover_at) / interval;
+                let updated = (count + steps).min(max_count);
+                if count == 0 && updated > 0 {
+                    durability = max_durability;
+                }
+                count = updated;
+                recover_at = if count < max_count { now + interval } else { 0 };
+                dirty = true;
+            }
+        } else if recover_at != 0 {
+            recover_at = 0;
+            dirty = true;
+        }
+        if dirty {
+            self.db()?.execute(
+                "INSERT INTO qy_lock_picking(role,level,exp,pin_quality,pin_count,pin_durability,recover_at) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(role) DO UPDATE SET pin_count=excluded.pin_count,pin_durability=excluded.pin_durability,recover_at=excluded.recover_at",
+                params![role, level, exp, quality, count, durability, recover_at],
+            )?;
+        }
+        Ok(json!({
+            "level": level,
+            "exp": exp,
+            "pin_info": {
+                "quality": i(&definition, "Quality"),
+                "count": count,
+                "durability": durability,
+                "pin_recover_time": recover_at,
+                "max_count": max_count,
+                "max_durability": max_durability
+            }
+        }))
+    }
+    pub(super) fn lock_picking_data(&self) -> Result<Vec<Envelope>> {
+        let info = self.lock_picking_info()?;
+        Ok(vec![self.r(
+            "SC_LOCK_PICKING_DATA_RSP",
+            json!({"result":0,"info":info}),
+        )?])
+    }
     // `CS_LockPicking_Action_Req` carries the lock instance the client opened
     // and the mini-game result. A successful open unlocks every collectible
     // whose authored `CollectUnlockType` is LockPicking for that instance.
     pub(super) fn collection_lock_picking(&self, r: &Value) -> Result<Vec<Envelope>> {
         let lock = i(r, "lock_instance_id");
+        let consume = i(r, "durability_consume");
         let success = flag(r, "is_success");
         let known = self
             .content
             .row("collection", "p_lockinstancetable", lock)
             .is_some();
         let mut out = Vec::new();
-        if success && known {
+        let mut info = self.lock_picking_info()?;
+        if known && success {
             out.extend(self.collection_unlock_lock(lock)?);
+        }
+        if known && consume > 0 && consume <= 1_000_000 {
+            let row = self
+                .content
+                .row("collection", "p_lockinstancetable", lock)
+                .context("Lock instance missing")?;
+            if flag(row, "IsConsumeLockPin") {
+                let role = self.role()?;
+                let now = crate::now() as i64;
+                let quality = i(&info["pin_info"], "quality");
+                let max_durability = i(&info["pin_info"], "max_durability");
+                let max_count = i(&info["pin_info"], "max_count");
+                let interval = i(self.lock_pin_definition(quality)?, "RecoverInterval").max(1);
+                let mut count = i(&info["pin_info"], "count");
+                let mut durability = (i(&info["pin_info"], "durability") - consume).max(0);
+                let mut recover_at = i(&info["pin_info"], "pin_recover_time");
+                if durability == 0 {
+                    count = (count - 1).max(0);
+                    if count > 0 {
+                        durability = max_durability;
+                    }
+                    if count < max_count && recover_at == 0 {
+                        recover_at = now + interval;
+                    }
+                }
+                self.db()?.execute(
+                    "UPDATE qy_lock_picking SET pin_count=?1,pin_durability=?2,recover_at=?3 WHERE role=?4",
+                    params![role, count, durability, recover_at, role],
+                )?;
+                info["pin_info"]["count"] = json!(count);
+                info["pin_info"]["durability"] = json!(durability);
+                info["pin_info"]["pin_recover_time"] = json!(recover_at);
+            }
         }
         out.push(self.r(
             "SC_LOCK_PICKING_ACTION_RSP",
             json!({
                 "result": if known { 0 } else { self.invalid()? },
                 "is_success": success && known,
-                "info": {},
+                "info": info,
                 "no_consume": false
             }),
         )?);
@@ -585,6 +704,7 @@ impl Game {
             "CS_COLLECTION_GET_LIST" => self.collection_list(r)?,
             "CS_COLLECTION_OPERATE" => self.collection_operate(r)?,
             "CS_LOCK_PICKING_ACTION_REQ" => self.collection_lock_picking(r)?,
+            "CS_LOCK_PICKING_DATA_REQ" => self.lock_picking_data()?,
             _ => return Ok(None),
         };
         Ok(Some(out))
