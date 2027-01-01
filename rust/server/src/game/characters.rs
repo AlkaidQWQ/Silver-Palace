@@ -133,8 +133,9 @@ impl Game {
                     level += 1;
                 }
                 // Auto-place rounds book counts up, leaving fractional-book EXP overflow at
-                // the level cap. Recycle that overflow into materials like the client expects
-                // instead of rejecting the whole request.
+                // the level cap. Recycle that overflow into materials matching the client
+                // preview formula (skipping spill <= smallest book, rounding final smallest
+                // book up when spill exceeds it).
                 let mut recycle = Vec::new();
                 if level == cap && exp > 0 {
                     let mut spill = exp;
@@ -193,17 +194,19 @@ impl Game {
                         .context("Character currency missing")?;
                     self.spend(i(currency, "ItemID"), money, &source, reason, &mut changes)?;
                 }
-                for (item_id, count) in recycle {
-                    self.grant_core(
-                        item_id,
-                        count,
-                        &source,
-                        reason,
-                        &mut changes,
-                        &mut HashSet::new(),
-                        0,
+                if !recycle.is_empty() {
+                    let recycle_reason = self.content.enum_value(
+                        "EnmItemReason",
+                        "ENM_ITEM_CHANGE_CHARACTER_LEVELUP_RECYCLE",
                     )?;
-                    recycle_items.push(json!({"item_id": item_id, "count": count}));
+                    changes.extend(self.grant_assets(
+                        &recycle,
+                        &format!("{source}:recycle"),
+                        recycle_reason,
+                    )?);
+                    for (item_id, count) in recycle {
+                        recycle_items.push(json!({"item_id": item_id, "count": count}));
+                    }
                 }
                 self.save_growth(id, level, exp, tier)?;
             } else {
@@ -224,6 +227,11 @@ impl Game {
                 check(
                     next <= max_tier
                         && level == cap
+                        && self.content.attributes.has_character(
+                            i(c, "character_id"),
+                            level,
+                            next,
+                        )
                         && limit.is_some_and(|l| {
                             i(&self.level().unwrap_or(Value::Null), "world_level_max")
                                 >= i(l, "NeedWorldLevel")

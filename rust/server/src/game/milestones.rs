@@ -6,6 +6,8 @@ use rusqlite::params;
 pub(super) struct MenuState {
     newbie: Option<Value>,
     achievements: Option<Value>,
+    features: Option<Vec<Value>>,
+    conditions: Option<Vec<i64>>,
 }
 impl Game {
     pub(super) fn menu_updates(&mut self, before: u64, sent: &[Envelope]) -> Result<Vec<Envelope>> {
@@ -30,6 +32,21 @@ impl Game {
                     .decode(self.catalog().command_type(id)?, &e.body)?;
                 if i(&d, "result") == 0 {
                     self.menu.achievements = Some(d["data"].clone());
+                }
+            }
+            if [
+                self.catalog().ids["SC_UNLOCK_DATA_GET"],
+                self.catalog().ids["SC_UNLOCK_FEATURE_UPDATE_NTF"],
+                self.catalog().ids["SC_UNLOCK_CONDITION_UPDATE_NTF"],
+            ]
+            .contains(&id)
+            {
+                let d = self
+                    .catalog()
+                    .decode(self.catalog().command_type(id)?, &e.body)?;
+                if i(&d, "result") == 0 {
+                    self.menu.features = Some(self.feature_data()?);
+                    self.menu.conditions = Some(self.condition_data()?);
                 }
             }
         }
@@ -84,6 +101,32 @@ impl Game {
                 }
             }
             self.menu.achievements = Some(data);
+        }
+        if let Some(previous) = &self.menu.features {
+            let data = self.feature_data()?;
+            let has_new = data.iter().any(|row| {
+                !previous
+                    .iter()
+                    .any(|old| i(old, "feature_id") == i(row, "feature_id"))
+            });
+            if has_new {
+                output.push(self.r(
+                    "SC_UNLOCK_FEATURE_UPDATE_NTF",
+                    json!({"unlock_feature_list": data}),
+                )?);
+            }
+            self.menu.features = Some(data);
+        }
+        if let Some(previous) = &self.menu.conditions {
+            let data = self.condition_data()?;
+            let has_new = data.iter().any(|id| !previous.contains(id));
+            if has_new {
+                output.push(self.r(
+                    "SC_UNLOCK_CONDITION_UPDATE_NTF",
+                    json!({"unlock_condition_list": data}),
+                )?);
+            }
+            self.menu.conditions = Some(data);
         }
         Ok(output)
     }

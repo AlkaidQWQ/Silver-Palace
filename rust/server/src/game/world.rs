@@ -372,7 +372,7 @@ impl Game {
         ensure!(
             reported == self.map
                 || self.content.loadable.contains(&reported)
-                    && i(actual, "WorldID") == i(incoming, "WorldID")
+                    && self.belong_world(self.map) == self.belong_world(reported)
                     && actual["LevelPath"] == incoming["LevelPath"]
                     && actual["LevelPath"].as_str().is_some_and(|s| !s.is_empty())
                     && !flag(incoming, "bClientOnly")
@@ -430,7 +430,6 @@ impl Game {
             "CS_IDLE_STATE_REPORT_REQ"=>vec![self.r("SC_IDLE_STATE_REPORT_RSP",json!({"result":0,"is_idle":request["is_idle"].as_bool().unwrap_or(false)}))?],
             "CS_GAMETIME_ALIGN_REQ"=>vec![self.r("SC_GAMETIME_ALIGN_RSP",json!({"cur_time":self.content.initial["world_time"]["minutes"],"cur_weather":self.content.initial["world_time"]["weather"]}))?],
             // These native lists truthfully represent an empty new local profile.
-            "CS_REQ_REDPOINT_LIST"=>vec![self.r("SC_RES_REDPOINT_LIST",json!({"result":0}))?],
             "CS_MAIL_GET_LIST"=>vec![self.r("SC_MAIL_GET_LIST",json!({"from_mail_id":i(request,"from_mail_id"),"count":0}))?],
             _=>return Ok(None)
         };

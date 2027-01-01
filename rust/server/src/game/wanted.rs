@@ -47,10 +47,8 @@ impl Game {
         }))
     }
     fn wanted_play_id(&self) -> Result<i64> {
-        Ok(
-            ((crate::now() as i64 % 4_000_000_000) * 1000 + self.role()? % 1000)
-                .clamp(1, 4_294_967_295),
-        )
+        Ok(((crate::now() as i64 % 4_000_000) * 1000 + self.role()? % 1000)
+            .clamp(1, 4_294_967_295))
     }
     fn wanted_run(&self) -> Result<Option<Value>> {
         Ok(query(

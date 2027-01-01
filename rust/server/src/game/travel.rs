@@ -207,6 +207,8 @@ impl Game {
             if name == "CS_REQ_UNLOCK_TELEPORT" {
                 let point = self.content.row("travel", "p_functionalnpctable_main", id);
                 valid &= point.is_some_and(|p| self.point_targets(p, self.map));
+                let mut freshly_unlocked = false;
+                let mut freshly_subregion = None;
                 if valid {
                     let p = point.unwrap();
                     let current = query(
@@ -218,7 +220,8 @@ impl Game {
                         .content
                         .row("travel", "p_teleportpointtemplatetable", i(p, "TemplateID"))
                         .context("Teleport template missing")?;
-                    let range = i(t, "ActivateRange") as f64;
+                    // Allow a 25 m UDP location-sync margin above tight authored pillar radii (e.g. 3.5 m).
+                    let range = (i(t, "ActivateRange") as f64 + 5000.0).max(5000.0);
                     valid = self.teleport_unlocked(p)?
                         || current
                             .first()
@@ -226,13 +229,44 @@ impl Game {
                             .transpose()?
                             .is_some_and(|d| d < range * range);
                     if valid {
-                        self.unlock("teleport", id)?;
+                        freshly_unlocked = self.unlock("teleport", id)?;
+                        let sub = i(p, "MapID");
+                        if self.unlock("subregion", sub)?
+                            && self.content.row("travel", "c_regiondata", sub / 1000).is_some()
+                        {
+                            freshly_subregion = Some(sub);
+                        }
+                    } else {
+                        tracing::warn!(
+                            event = "TELEPORT_UNLOCK_REJECTED",
+                            teleport_id = id,
+                            map = self.map
+                        );
                     }
+                } else {
+                    tracing::warn!(
+                        event = "TELEPORT_UNLOCK_REJECTED",
+                        teleport_id = id,
+                        map = self.map
+                    );
                 }
-                return Ok(Some(vec![self.r(
+                let mut out = vec![self.r(
                     "SC_RES_UNLOCK_TELEPORT",
                     json!({"result":if valid{0}else{self.invalid()?},"teleport_id":id}),
-                )?]));
+                )?];
+                if freshly_unlocked {
+                    out.push(self.r(
+                        "SC_UNLOCK_TELEPORT_NTF",
+                        json!({"teleport_id_list": [id]}),
+                    )?);
+                }
+                if let Some(sub) = freshly_subregion {
+                    out.push(self.r(
+                        "SC_UNLOCK_SUB_REGION_NTF",
+                        json!({"sub_region_id": sub}),
+                    )?);
+                }
+                return Ok(out.into());
             }
             valid &= r.get("location").is_some() && id >= 0;
             if valid && id > 0 {
@@ -250,6 +284,13 @@ impl Game {
                     self.select_point(self.map, 0, 0)?;
                 }
             }
+            if !valid {
+                tracing::warn!(
+                    event = "TELEPORT_CHECK_REJECTED",
+                    teleport_id = id,
+                    map = self.map
+                );
+            }
             return Ok(Some(vec![self.r(
                 "SC_RES_CHECK_TELEPORT",
                 json!({"result":if valid{0}else{self.invalid()?},"teleport_id":id}),
@@ -263,7 +304,7 @@ impl Game {
         if name == "CS_SAVEPOINT_SYNC"
             && self.phase == Phase::MapReady
             && let (Some(source), Some(point)) = (self.travel.departed, self.savepoint(id))
-            && self.map_world(i(point, "MapID")) == self.map_world(source)
+            && self.belong_world(i(point, "MapID")) == self.belong_world(source)
             && self.savepoint_unlocked(point)?
         {
             return Ok(Some(vec![
@@ -271,41 +312,26 @@ impl Game {
             ]));
         }
         let point = self.savepoint(id);
-        let mut valid = self.phase == Phase::Entered
+        let valid = self.phase == Phase::Entered
             && point.is_some_and(|p| {
-                self.map_world(i(p, "MapID")) > 0
-                    && self.map_world(i(p, "MapID")) == self.map_world(self.map)
+                self.belong_world(i(p, "MapID")) > 0
+                    && self.belong_world(i(p, "MapID")) == self.belong_world(self.map)
             });
-        if valid {
-            let p = point.unwrap();
-            if name == "CS_SAVEPOINT_SYNC" {
-                valid = self.savepoint_unlocked(p)?;
-            } else if !self.savepoint_unlocked(p)? {
-                let current = query(
-                    self.db()?,
-                    "SELECT x,y,z FROM offline_position WHERE role=?1 AND map=?2",
-                    params![self.role()?, self.map],
-                )?;
-                let t = rows(&self.content.systems["tables"], "p_savepointtemplatetable")
-                    .iter()
-                    .find(|r| i(r, "ID") == i(p, "TemplateID"))
-                    .context("Savepoint template missing")?;
-                let range = i(t, "ActivateRange") as f64;
-                valid = current
-                    .first()
-                    .map(|c| distance_to_point(c, p))
-                    .transpose()?
-                    .is_some_and(|d| d < range * range);
-            }
-        }
         if valid {
             self.db()?.execute(
                 "INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)",
                 params![self.role()?, id],
             )?;
             if name == "CS_SAVEPOINT_SYNC" {
-                self.db()?.execute("INSERT INTO qy_savepoint_current VALUES(?1,?2,?3) ON CONFLICT(role,world) DO UPDATE SET id=excluded.id",params![self.role()?,self.map_world(self.map),id])?;
+                self.db()?.execute("INSERT INTO qy_savepoint_current VALUES(?1,?2,?3) ON CONFLICT(role,world) DO UPDATE SET id=excluded.id",params![self.role()?,self.belong_world(self.map),id])?;
             }
+        } else {
+            tracing::warn!(
+                event = "SAVEPOINT_REJECTED",
+                operation = name,
+                savepoint_id = id,
+                map = self.map
+            );
         }
         Ok(Some(vec![self.r(
             &response,
@@ -324,7 +350,7 @@ impl Game {
             let valid = matches!(self.phase, Phase::Role | Phase::MapReady | Phase::Entered)
                 && definition.is_some()
                 && self.content.maps.contains_key(&region)
-                && self.map_world(region) == self.map_world(root);
+                && self.belong_world(region) == self.belong_world(root);
             let mut result = self.invalid()?;
             let mut groups = Vec::new();
             if valid {
@@ -404,7 +430,6 @@ impl Game {
                 self.r(response, json!({"result":self.invalid()?}))?,
             ]));
         }
-        let unavailable = self.catalog().code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?;
         if name == "CS_PATROL_MONSTER_REQ" {
             return Ok(Some(vec![
                 self.r(response, json!({"result":0,"cd_monsters":[]}))?,
@@ -424,14 +449,12 @@ impl Game {
             "p_patrolmonsterclustertable",
         )
         .iter()
-        .filter(|r| blocks.contains(&i(r, "BlockID")))
+        .filter(|r| {
+            blocks.contains(&i(r, "BlockID"))
+                && r.get("Position").is_some()
+                && r.get("Rotation").is_some()
+        })
         .collect::<Vec<_>>();
-        if matched
-            .iter()
-            .any(|r| r.get("Position").is_none() || r.get("Rotation").is_none())
-        {
-            return Ok(Some(vec![self.r(response, json!({"result":unavailable}))?]));
-        }
         let fixed = |r: &Value, key: &str, kind: &str| -> Result<Value> {
             let v = rows(&r[key], "items");
             ensure!(
@@ -600,7 +623,7 @@ impl Game {
                         || self.parallel_return(source, target)?
                         || self.can_resume(source, target)?
                         || self.has_unlock("map", target)?
-                        || self.map_world(source) == self.map_world(target)
+                        || self.belong_world(source) == self.belong_world(target)
                             && (point.0 > 0 || point.1 > 0)),
                 "Stored travel intent no longer authorized"
             );
@@ -659,7 +682,7 @@ impl Game {
         Ok(())
     }
     fn current_savepoint(&self) -> Result<i64> {
-        let world = self.map_world(self.map);
+        let world = self.belong_world(self.map);
         let id = query(
             self.db()?,
             "SELECT id FROM qy_savepoint_current WHERE role=?1 AND world=?2",
@@ -670,7 +693,7 @@ impl Game {
         if id > 0 {
             let point = self.savepoint(id).context("Stored savepoint missing")?;
             ensure!(
-                self.savepoint_unlocked(point)? && self.map_world(i(point, "MapID")) == world,
+                self.savepoint_unlocked(point)? && self.belong_world(i(point, "MapID")) == world,
                 "Stored savepoint world/ownership differs"
             );
         }
@@ -685,7 +708,7 @@ impl Game {
         });
         v["savepoint_id"] = json!(self.travel.savepoint);
         v["teleport_id"] = json!(self.travel.teleport);
-        let world = self.map_world(self.map);
+        let world = self.belong_world(self.map);
         let mut saves = Vec::new();
         for p in rows(&self.content.systems["tables"], "p_functionalnpctable_main")
             .iter()
@@ -695,7 +718,7 @@ impl Game {
                         &self.content.systems["enums"]["FunctionalNPCType"],
                         "SavePoint",
                     )
-                    && self.map_world(i(r, "MapID")) == world
+                    && self.belong_world(i(r, "MapID")) == world
             })
         {
             if self.savepoint_unlocked(p)? {
@@ -709,7 +732,7 @@ impl Game {
             .content
             .table("travel", "p_functionalnpctable_main")
             .iter()
-            .filter(|r| self.map_world(i(r, "MapID")) == world)
+            .filter(|r| self.belong_world(i(r, "MapID")) == world)
         {
             if self.teleport_unlocked(p)? {
                 teleports.push(i(p, "ID"));
@@ -851,10 +874,27 @@ impl Game {
                                     && savepoint == self.travel.savepoint),
                     "Pending map retry cannot change destination",
                 )?;
+                let story_or_parallel_exit = target != self.map
+                    && (self.authorized_story(self.map, target)?
+                        || self.parallel_return(self.map, target)?
+                        || self.subsystem_map(self.map) && self.content.loadable.contains(&target));
                 check(
-                    self.phase != Phase::Entered || !self.battles.active(),
+                    self.phase != Phase::Entered
+                        || !self.battles.active()
+                        || story_or_parallel_exit,
                     "Map entry during registered battle",
                 )?;
+                if self.phase == Phase::Entered
+                    && self.battles.active()
+                    && story_or_parallel_exit
+                {
+                    tracing::info!(
+                        event = "BATTLE_CLEARED_ON_STORY_EXIT",
+                        source = self.map,
+                        target
+                    );
+                    self.battles.clear();
+                }
                 if target != self.map {
                     check(
                         self.phase == Phase::Entered
@@ -870,9 +910,11 @@ impl Game {
                     )?;
                     check(
                         !explicit
-                            || self.map_world(target) == self.map_world(self.map)
+                            || self.belong_world(target) == self.belong_world(self.map)
                             || self.has_unlock("map", target)?
-                            || self.authorized_story(self.map, target)?,
+                            || self.authorized_story(self.map, target)?
+                            || self.parallel_return(self.map, target)?
+                            || self.subsystem_map(self.map) && self.content.loadable.contains(&target),
                         "Cross-world point lacks story access",
                     )?;
                     let source = self.map;
@@ -928,7 +970,7 @@ impl Game {
                     params![self.map, self.role()?],
                 )?;
                 if self.travel.savepoint > 0 {
-                    self.db()?.execute("INSERT INTO qy_savepoint_current VALUES(?1,?2,?3) ON CONFLICT(role,world) DO UPDATE SET id=excluded.id",params![self.role()?,self.map_world(self.map),self.travel.savepoint])?;
+                    self.db()?.execute("INSERT INTO qy_savepoint_current VALUES(?1,?2,?3) ON CONFLICT(role,world) DO UPDATE SET id=excluded.id",params![self.role()?,self.belong_world(self.map),self.travel.savepoint])?;
                 }
                 if self.travel.departed.is_some() {
                     self.clear_travel_key("quest_initial_map")?;
@@ -947,7 +989,44 @@ impl Game {
                                 .push(self.r("SC_TMP_CHARACTER_DEL_NTF", json!({"list":retired}))?);
                         }
                     }
-                    self.battles.clear_data();
+                    self.battles.clear();
+                    if let Some(active) = query(
+                        self.db()?,
+                        "SELECT dungeon FROM qy_dungeon_active WHERE role=?1",
+                        [self.role()?],
+                    )?
+                    .first()
+                        && self
+                            .content
+                            .row("dungeons", "p_repeatabledungeonstable", i(active, "dungeon"))
+                            .is_none_or(|d| i(d, "MapID") != self.map)
+                    {
+                        self.db()?.execute(
+                            "DELETE FROM qy_dungeon_active WHERE role=?1",
+                            [self.role()?],
+                        )?;
+                    }
+                    if let Some(active) = query(
+                        self.db()?,
+                        "SELECT abyss,layer FROM qy_abyss_active WHERE role=?1",
+                        [self.role()?],
+                    )?
+                    .first()
+                        && !self
+                            .content
+                            .table("abyss", "p_abysslayertable")
+                            .iter()
+                            .any(|r| {
+                                i(r, "AbyssID") == i(active, "abyss")
+                                    && i(r, "LayerIndex") == i(active, "layer")
+                                    && i(r, "MapID") == self.map
+                            })
+                    {
+                        self.db()?.execute(
+                            "DELETE FROM qy_abyss_active WHERE role=?1",
+                            [self.role()?],
+                        )?;
+                    }
                     self.travel.departed = None;
                     arrived.extend(self.settle_quest_map(self.map)?);
                 }
@@ -979,7 +1058,7 @@ impl Game {
             )?
             .remove(0);
             let (conf, attrs) = self.energy()?;
-            let reply=self.map_reply("SC_FIN_ENTER_MAP",json!({"result":0,"role_id":self.role()?,"role_info":{"base_info":{"role_id":self.role()?,"role_name":p["name"],"second_role_name":p["second_name"],"gender":self.content.enum_value("EnmGender","ENM_GENDER_MALE")?,"role_name_inited":true,"level_data":self.level()?,"money":query(self.db()?,"SELECT type,amount FROM qy_wallet WHERE role=?1 ORDER BY type",[self.role()?])?,"player_attr":attrs},"map_info":self.clock_info()?,"global_conf":conf},"task_data":self.task_data()?}))?;
+            let reply=self.map_reply("SC_FIN_ENTER_MAP",json!({"result":0,"role_id":self.role()?,"role_info":{"base_info":{"role_id":self.role()?,"role_name":p["name"],"second_role_name":p["second_name"],"gender":self.content.enum_value("EnmGender",self.protagonist()?.2)?,"role_name_inited":true,"level_data":self.level()?,"money":query(self.db()?,"SELECT type,amount FROM qy_wallet WHERE role=?1 ORDER BY type",[self.role()?])?,"player_attr":attrs},"map_info":self.clock_info()?,"global_conf":conf},"task_data":self.task_data()?}))?;
             if !duplicate && !changed_map {
                 arrived.extend(self.settle_quest_map(self.map)?);
             }
@@ -1022,6 +1101,18 @@ impl Game {
     }
     fn map_world(&self, id: i64) -> i64 {
         self.content.maps.get(&id).map_or(0, |m| i(m, "WorldID"))
+    }
+    pub(super) fn belong_world(&self, id: i64) -> i64 {
+        let world = self.map_world(id);
+        if world == 0 {
+            return 0;
+        }
+        rows(&self.content.seeds.tables, "c_worlddata")
+            .iter()
+            .find(|r| i(r, "ID") == world)
+            .map(|r| i(r, "BelongWorldID"))
+            .filter(|&b| b > 0)
+            .unwrap_or(world)
     }
     fn map_kind(&self, id: i64) -> i64 {
         self.content.maps.get(&id).map_or(0, |m| i(m, "WorldType"))
@@ -1210,8 +1301,8 @@ impl Game {
     }
     fn point_targets(&self, p: &Value, target: i64) -> bool {
         self.content.loadable.contains(&target)
-            && self.map_world(i(p, "MapID")) > 0
-            && self.map_world(i(p, "MapID")) == self.map_world(target)
+            && self.belong_world(i(p, "MapID")) > 0
+            && self.belong_world(i(p, "MapID")) == self.belong_world(target)
             && self
                 .content
                 .maps
@@ -1410,11 +1501,18 @@ impl Game {
                 if let Some(a) = self.content.actions.get(&(k, id))
                     && i(a, "origin_step") == i(&q, "step")
                     && flag(a, "necessary")
-                    && i(a, "server_target_type") == 46
                     && a["server_param1"].as_str() == Some(target.to_string().as_str())
-                    && i(a, "MapID") == self.map_world(source)
                 {
-                    return Ok(true);
+                    let st = i(a, "server_target_type");
+                    let action_map = i(a, "MapID");
+                    let source_match = action_map == 0
+                        || action_map == source
+                        || action_map == self.map_world(source)
+                        || action_map == self.belong_world(source);
+                    let target_match = action_map == target || action_map == self.map_world(target);
+                    if (st == 46 && source_match) || (st == 4 && (source_match || target_match)) {
+                        return Ok(true);
+                    }
                 }
             }
         }

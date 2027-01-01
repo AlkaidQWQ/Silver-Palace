@@ -60,6 +60,10 @@ impl Game {
             "CS_PROFILE_QUERY_REQ"
                 | "CS_FRIEND_LIST_REQ"
                 | "CS_FRIEND_RELATION_QUERY_REQ"
+                | "CS_FRIEND_RECEIVED_APPLY_LIST_REQ"
+                | "CS_FRIEND_SENT_APPLY_LIST_REQ"
+                | "CS_FRIEND_RECOMMEND_LIST_REQ"
+                | "CS_FRIEND_BLACKLIST_REQ"
                 | "CS_CHAT_GET_CONV_LIST"
                 | "CS_CHAT_CREATE_CONV"
                 | "CS_CHAT_DEL_CONV"
@@ -90,6 +94,30 @@ impl Game {
         }
         if name == "CS_FRIEND_LIST_REQ" {
             return Ok(Some(vec![self.r("SC_FRIEND_LIST_RSP",json!({"result":0,"friend_list":[{"profile_data":self.social_profile(BOT)?,"is_online":true}]}))?]));
+        }
+        if name == "CS_FRIEND_RECEIVED_APPLY_LIST_REQ" {
+            return Ok(Some(vec![self.r(
+                "SC_FRIEND_RECEIVED_APPLY_LIST_RSP",
+                json!({"result":0,"received_apply_list":[]}),
+            )?]));
+        }
+        if name == "CS_FRIEND_SENT_APPLY_LIST_REQ" {
+            return Ok(Some(vec![self.r(
+                "SC_FRIEND_SENT_APPLY_LIST_RSP",
+                json!({"result":0,"sent_apply_list":[]}),
+            )?]));
+        }
+        if name == "CS_FRIEND_RECOMMEND_LIST_REQ" {
+            return Ok(Some(vec![self.r(
+                "SC_FRIEND_RECOMMEND_LIST_RSP",
+                json!({"result":0,"recommend_friend_list":[],"allow_recommend":false}),
+            )?]));
+        }
+        if name == "CS_FRIEND_BLACKLIST_REQ" {
+            return Ok(Some(vec![self.r(
+                "SC_FRIEND_BLACKLIST_RSP",
+                json!({"result":0,"blacklist":[]}),
+            )?]));
         }
         if name == "CS_FRIEND_RELATION_QUERY_REQ" {
             return Ok(Some(vec![self.r("SC_FRIEND_RELATION_QUERY_RSP",if ids.len()>64{json!({"result":self.invalid()?})}else{json!({"result":0,"relation_list":ids.into_iter().filter(|id|*id!=0).collect::<std::collections::BTreeSet<_>>().into_iter().map(|id|json!({"uid":id,"relation_flags":if id==role{16}else if id==BOT{1}else{0}})).collect::<Vec<_>>()})})?]));
@@ -192,6 +220,7 @@ impl Game {
             .enum_value("EnmItemReason", "ENM_ITEM_CHANGE_GM")?;
         self.economic_tx(|| match parts.as_slice(){
             ["/level" | "/reputation","max"]=>self.maximize("level",None),
+            ["/level" | "/reputation",value]=>{let level=super::quest_actions::positive(value)?;self.set_team_level(level)},
             ["/character","max"]=>self.maximize("characters",None),
             ["/talent","max"]=>self.maximize("talents",None),
             ["/constellation","max"]=>self.maximize("constellations",None),
@@ -201,6 +230,8 @@ impl Game {
             ["/implement",rest @ ..]=>self.console_implement(rest),
             ["/suit",rest @ ..]=>self.console_suit(rest),
             ["/unlock","all"]=>self.unlock_all(),
+            ["/case","put"]=>self.case_put_owned(None),
+            ["/case","put",cid]=>self.case_put_owned(Some(super::quest_actions::positive(cid)?)),
             ["/quest",args @ ..]=>self.quest_command(args),
             ["/give",item,count] if *item!="all"=>{let id=super::quest_actions::positive(item)?;let count=super::quest_actions::positive(count)?;Ok((format!("Granted item {id}, quantity {count}; saved locally."),self.grant_assets(&[(id,count)],"gm:give",reason)?))},
             ["/give","all",rest @ ..]=>{let category=rest.first().copied().unwrap_or("all");check(["all","characters","weapons","currency","costumes"].contains(&category)&&rest.len()<=if category=="currency"{2}else{1},"Use /give all [characters|weapons|currency [target]|costumes]")?;let target=if rest.len()==2{super::quest_actions::positive(rest[1])?}else{1_000_000};check((1..=1_000_000).contains(&target),"Currency target outside 1..1000000")?;self.bulk_grant(category,target,reason)},
@@ -213,7 +244,7 @@ impl Game {
             ["/stamina","max"]=>self.economic_tx(||{self.energy()?;let held:i64=self.db()?.query_row("SELECT stamina FROM qy_energy WHERE role=?1",[self.role()?],|r|r.get(0))?;let maximum=self.energy_constant("MaxStamina")?;let mut n=Vec::new();if held<maximum{self.add_stamina(maximum-held,&mut n)?;}Ok((format!("Local admin: stamina {maximum}/{maximum}."),n))}),
             ["/battle"]=>Ok(("[offline-practice:enter] Attack practice mode. Use /battle stop to return.".into(),vec![])),
             ["/battle","stop"]=>Ok(("[offline-practice:leave] Exploration mode.".into(),vec![])),
-            _=>Ok(("Qyokala Rust command bot: /give all [characters|weapons|currency [target]|costumes] | /give <item_id> <quantity> | /motive <id> [level] [break] [refine] | /epiphany <id> [refine <0-5>] [enchant <id> <0-4>]... | /implement <id> [refine] | /suit <suit_id> [max|all] | /charset <character_id> level <n>|talents|constellation | /wallet | /inventory | /stamina max | /level max | /reputation max | /character max | /talent max | /constellation max | /unlock all | /quest list|start|next | /gacha rules|overflow|claim | /worldskill points <tree> <balance> | /battle [stop]. Admin changes affect this local account only.".into(),vec![]))
+            _=>Ok(("Qyokala Rust command bot: /give all [characters|weapons|currency [target]|costumes] | /give <item_id> <quantity> | /motive <id> [level] [break] [refine] | /epiphany <id> [refine <0-5>] [enchant <id> <0-4>]... | /implement <id> [refine] | /suit <suit_id> [max|all] | /charset <character_id> level <n>|talents|constellation | /wallet | /inventory | /stamina max | /level max|<1-80> | /reputation max|<1-80> | /character max | /talent max | /constellation max | /unlock all | /case put [case_id] | /quest list|start|next | /gacha rules|overflow|claim | /worldskill points <tree> <balance> | /battle [stop]. Admin changes affect this local account only.".into(),vec![]))
         })
     }
     /// Executes a Qyokala Bot command against an offline profile on behalf of

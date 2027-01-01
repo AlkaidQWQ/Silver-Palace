@@ -213,42 +213,169 @@ impl Game {
             return Ok(Some(out));
         }
         let result = (|| -> Result<Vec<Envelope>> {
-            check(
-                self.phase == Phase::Entered
-                    && kind
-                        == i64::from(
-                            self.content
-                                .enum_value("EnmTmpTeamType", "ENM_TMP_TEAM_TYPE_WORLD")?,
-                        ),
-                "Temporary team type or phase unavailable",
-            )?;
-            let definitions = self.content.domain("temporary_characters");
-            let definition = rows(definitions, "world_sources")
-                .iter()
-                .find(|r| same_source(r, source))
-                .ok_or_else(|| RuleViolation("Temporary team source unavailable".into()))?;
-            check(
+            let world_kind = i64::from(
                 self.content
+                    .enum_value("EnmTmpTeamType", "ENM_TMP_TEAM_TYPE_WORLD")?,
+            );
+            let map_kind = i64::from(
+                self.content
+                    .enum_value("EnmTmpTeamType", "ENM_TMP_TEAM_TYPE_MAP")?,
+            );
+            let dungeon_kind = i64::from(
+                self.content
+                    .enum_value("EnmTmpTeamType", "ENM_TMP_TEAM_TYPE_DUNGEON")?,
+            );
+            let dungeon_cfg_kind = i64::from(
+                self.content
+                    .enum_value("EnmTmpTeamType", "ENM_TMP_TEAM_TYPE_DUNGEON_CONFIG")?,
+            );
+            let wanted_kind = i64::from(
+                self.content
+                    .enum_value("EnmTmpTeamType", "ENM_TMP_TEAM_TYPE_WANTED")?,
+            );
+            let abyss_kind = i64::from(
+                self.content
+                    .enum_value("EnmTmpTeamType", "ENM_TMP_TEAM_TYPE_ABYSS")?,
+            );
+            let definitions = self.content.domain("temporary_characters");
+            let team_id = if kind == world_kind {
+                check(
+                    self.phase == Phase::Entered,
+                    "Temporary team type or phase unavailable",
+                )?;
+                let definition = rows(definitions, "world_sources")
+                    .iter()
+                    .find(|r| same_source(r, source))
+                    .ok_or_else(|| RuleViolation("Temporary team source unavailable".into()))?;
+                check(
+                    self.content
+                        .maps
+                        .get(&self.map)
+                        .is_some_and(|m| i(m, "WorldID") == i(definition, "world_id")),
+                    "Temporary team world differs",
+                )?;
+                let quest = self.quest(i(definition, "task_type"), i(definition, "task_id"))?;
+                let step = quest
+                    .as_ref()
+                    .map_or(0, |(q, _)| i(&q["current_step"], "step_id"));
+                let queued = numbers(definition, "transition_steps").contains(&step)
+                    && self
+                        .temporary
+                        .current
+                        .as_ref()
+                        .is_none_or(|t| same_source(source, &t["team_src"]));
+                check(
+                    quest.is_some_and(|(_, done)| !done)
+                        && (numbers(definition, "valid_steps").contains(&step) || queued),
+                    "Temporary team outside story interval",
+                )?;
+                i(definition, "team_id")
+            } else if kind == map_kind {
+                check(
+                    matches!(self.phase, Phase::Entered | Phase::MapReady),
+                    "Temporary team type or phase unavailable",
+                )?;
+                let src = i(source, "src");
+                let map_team = self
+                    .content
                     .maps
                     .get(&self.map)
-                    .is_some_and(|m| i(m, "WorldID") == i(definition, "world_id")),
-                "Temporary team world differs",
-            )?;
-            let quest = self.quest(i(definition, "task_type"), i(definition, "task_id"))?;
-            let step = quest
-                .as_ref()
-                .map_or(0, |(q, _)| i(&q["current_step"], "step_id"));
-            let queued = numbers(definition, "transition_steps").contains(&step)
-                && self
-                    .temporary
-                    .current
-                    .as_ref()
-                    .is_none_or(|t| same_source(source, &t["team_src"]));
-            check(
-                quest.is_some_and(|(_, done)| !done)
-                    && (numbers(definition, "valid_steps").contains(&step) || queued),
-                "Temporary team outside story interval",
-            )?;
+                    .map_or(0, |m| i(m, "MapTeamId"));
+                let src_map_team = self
+                    .content
+                    .maps
+                    .get(&src)
+                    .filter(|m| i(m, "WorldID") == self.content.maps.get(&self.map).map_or(0, |c| i(c, "WorldID")))
+                    .map_or(0, |m| i(m, "MapTeamId"));
+                let candidate = if src > 0
+                    && self
+                        .content
+                        .row("temporary_characters", "p_tmpteamtable", src)
+                        .is_some()
+                {
+                    src
+                } else if src_map_team > 0 {
+                    src_map_team
+                } else {
+                    map_team
+                };
+                check(
+                    candidate > 0
+                        && self
+                            .content
+                            .row("temporary_characters", "p_tmpteamtable", candidate)
+                            .is_some(),
+                    "Map temporary team unavailable",
+                )?;
+                candidate
+            } else if kind == dungeon_kind || kind == dungeon_cfg_kind {
+                check(
+                    matches!(self.phase, Phase::Entered | Phase::MapReady),
+                    "Temporary team type or phase unavailable",
+                )?;
+                let src = i(source, "src");
+                let from_src_dungeon = self
+                    .content
+                    .row("dungeons", "p_repeatabledungeonstable", src)
+                    .map_or(0, |d| i(d, "TmpTeamID"));
+                let from_active_dungeon = query(
+                    self.db()?,
+                    "SELECT dungeon FROM qy_dungeon_active WHERE role=?1",
+                    [self.role()?],
+                )?
+                .first()
+                .and_then(|r| {
+                    self.content
+                        .row("dungeons", "p_repeatabledungeonstable", i(r, "dungeon"))
+                })
+                .map_or(0, |d| i(d, "TmpTeamID"));
+                let from_map = self
+                    .content
+                    .maps
+                    .get(&self.map)
+                    .map_or(0, |m| i(m, "MapTeamId"));
+                let candidate = if from_src_dungeon > 0 {
+                    from_src_dungeon
+                } else if src > 0
+                    && self
+                        .content
+                        .row("temporary_characters", "p_tmpteamtable", src)
+                        .is_some()
+                {
+                    src
+                } else if from_active_dungeon > 0 {
+                    from_active_dungeon
+                } else {
+                    from_map
+                };
+                check(
+                    candidate > 0
+                        && self
+                            .content
+                            .row("temporary_characters", "p_tmpteamtable", candidate)
+                            .is_some(),
+                    "Dungeon temporary team unavailable",
+                )?;
+                candidate
+            } else if kind == wanted_kind || kind == abyss_kind {
+                check(
+                    matches!(self.phase, Phase::Entered | Phase::MapReady),
+                    "Temporary team type or phase unavailable",
+                )?;
+                let src = i(source, "src");
+                check(
+                    src > 0
+                        && self
+                            .content
+                            .row("temporary_characters", "p_tmpteamtable", src)
+                            .is_some(),
+                    "Activity temporary team unavailable",
+                )?;
+                src
+            } else {
+                check(false, "Temporary team type or phase unavailable")?;
+                0
+            };
             if let Some(t) = &self.temporary.current
                 && i(t, "team_type") == kind
                 && same_source(source, &t["team_src"])
@@ -260,7 +387,11 @@ impl Game {
             }
             let team = rows(definitions, "teams")
                 .iter()
-                .find(|r| i(r, "ID") == i(definition, "team_id"))
+                .find(|r| i(r, "ID") == team_id)
+                .or_else(|| {
+                    self.content
+                        .row("temporary_characters", "p_tmpteamtable", team_id)
+                })
                 .context("Temporary team template missing")?;
             let mut members = Vec::new();
             let mut characters = Vec::new();
@@ -274,18 +405,23 @@ impl Game {
                     .map(|r| i(r, "Value"))
                     .context("Main character constant missing")
             };
+            let (main_id, opposite_id, _) = self.protagonist()?;
             let male = constant("MaleMainCharacterID")?;
             let female = constant("FemaleMainCharacterID")?;
             for template_id in numbers(team, "TmpCharacters") {
                 let template = rows(definitions, "characters")
                     .iter()
                     .find(|r| i(r, "ID") == template_id)
+                    .or_else(|| {
+                        self.content
+                            .row("temporary_characters", "p_tmpcharactertable", template_id)
+                    })
                     .context("Temporary character template missing")?;
                 let mut character = i(template, "CharacterID");
                 if [male, female].contains(&character) {
                     character = match i(template, "GenderAdaptiveType") {
-                        1 => i(&self.content.initial, "character_id"),
-                        2 => female,
+                        1 => main_id,
+                        2 => opposite_id,
                         _ => character,
                     };
                 }
@@ -326,9 +462,9 @@ impl Game {
             let selected = if i(team, "SelectMainCharacter") == 1 {
                 members
                     .iter()
-                    .position(|m| i(m, "character_id") == i(&self.content.initial, "character_id"))
+                    .position(|m| i(m, "character_id") == main_id)
                     .map(|n| n + 1)
-                    .ok_or_else(|| RuleViolation("Protagonist absent from temporary team".into()))?
+                    .unwrap_or(1)
             } else {
                 1
             };
@@ -356,7 +492,7 @@ impl Game {
         Ok(Some(match result {
             Ok(v) => v,
             Err(e) if e.downcast_ref::<RuleViolation>().is_some() => {
-                tracing::warn!(event="TEMP_TEAM_UNAVAILABLE",reason=%e);
+                tracing::warn!(event="TEMP_TEAM_UNAVAILABLE",kind,source=?source,map=self.map,reason=%e);
                 vec![self.r(
                     "SC_SET_TMP_TEAM_RSP",
                     json!({"result":error,"team_type":kind,"team_src":source}),

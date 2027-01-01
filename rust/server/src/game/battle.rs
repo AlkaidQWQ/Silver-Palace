@@ -11,9 +11,6 @@ impl BattleState {
         self.encounters.clear();
         self.issued.clear();
     }
-    pub(super) fn clear_data(&mut self) {
-        self.issued.clear();
-    }
     pub(super) fn active(&self) -> bool {
         !self.encounters.is_empty()
     }
@@ -36,6 +33,30 @@ impl Identity {
             play: r["battle_play_id"].as_u64().unwrap_or(0),
         }
     }
+}
+fn fallback_battle_attr_enabled() -> bool {
+    std::env::var("QYOKALA_FALLBACK_BATTLE_ATTR")
+        .ok()
+        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
+}
+pub(super) fn resolve_battle_row(
+    definitions: &[Value],
+    attr_id: i64,
+    allow_fallback: bool,
+) -> Option<Value> {
+    if let Some(found) = definitions.iter().find(|r| i(r, "AttributeID") == attr_id) {
+        return Some(found.clone());
+    }
+    if !allow_fallback {
+        return None;
+    }
+    let baseline = definitions
+        .iter()
+        .find(|r| i(r, "AttributeID") == 32001)
+        .or_else(|| definitions.first())?;
+    let mut cloned = baseline.clone();
+    cloned["AttributeID"] = json!(attr_id);
+    Some(cloned)
 }
 impl Game {
     pub(super) fn battle(&mut self, name: &str, r: &Value) -> Result<Option<Vec<Envelope>>> {
@@ -70,36 +91,49 @@ impl Game {
                         );
                 let mut v = json!({"ret":self.invalid()?,"battle_type":identity.kind,"battle_field_id":identity.field});
                 if valid {
-                    if i(r, "blackboard_group") != 0
-                        || (!self.battles.encounters.contains_key(&identity)
-                            && self.battles.encounters.len() >= 16)
-                    {
-                        v["ret"] = json!(self.catalog().code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?);
-                    } else {
-                        if !self.battles.encounters.contains_key(&identity) {
-                            let mut bytes = [0; 4];
-                            getrandom::fill(&mut bytes)
-                                .map_err(|e| anyhow::anyhow!("Battle entropy failed: {e}"))?;
-                            let seed =
-                                (u32::from_le_bytes(bytes) % (i32::MAX as u32 - 1) + 1) as i32;
-                            let uid = self.battles.next.max(1);
-                            self.battles.next =
-                                uid.checked_add(1).context("Battle session UID overflow")?;
-                            self.battles
+                    let bb_group = i(r, "blackboard_group");
+                    if !self.battles.encounters.contains_key(&identity) {
+                        if self.battles.encounters.len() >= 16
+                            && let Some(oldest) = self
+                                .battles
                                 .encounters
-                                .insert(identity.clone(), (uid, seed));
-                            tracing::info!(
-                                event = "BATTLE_REGISTERED",
-                                battle_uid = uid,
-                                field = identity.field,
-                                play = identity.play
-                            );
+                                .iter()
+                                .min_by_key(|(_, (uid, _))| *uid)
+                                .map(|(k, _)| k.clone())
+                        {
+                            self.battles.encounters.remove(&oldest);
                         }
-                        let (uid, seed) = self.battles.encounters[&identity];
-                        v["ret"] = json!(0);
-                        v["battle_uid"] = json!(uid);
-                        v["random_seed"] = json!(seed);
-                        v["blackboard_group"] = json!(0);
+                        let mut bytes = [0; 4];
+                        getrandom::fill(&mut bytes)
+                            .map_err(|e| anyhow::anyhow!("Battle entropy failed: {e}"))?;
+                        let seed =
+                            (u32::from_le_bytes(bytes) % (i32::MAX as u32 - 1) + 1) as i32;
+                        let uid = self.battles.next.max(1);
+                        self.battles.next =
+                            uid.checked_add(1).context("Battle session UID overflow")?;
+                        self.battles
+                            .encounters
+                            .insert(identity.clone(), (uid, seed));
+                        tracing::info!(
+                            event = "BATTLE_REGISTERED",
+                            battle_uid = uid,
+                            field = identity.field,
+                            play = identity.play
+                        );
+                    }
+                    let (uid, seed) = self.battles.encounters[&identity];
+                    v["ret"] = json!(0);
+                    v["battle_uid"] = json!(uid);
+                    v["random_seed"] = json!(seed);
+                    v["blackboard_group"] = json!(bb_group);
+                    if bb_group > 0 {
+                        let chars = self.feature_json_vec(&format!(
+                            "blackboard_{}_{bb_group}",
+                            self.role()?
+                        ))?;
+                        if !chars.is_empty() {
+                            v["blackboard_chars"] = json!(chars);
+                        }
                     }
                 }
                 vec![self.r("SC_ENTER_BATTLE", v)?]
@@ -178,6 +212,36 @@ impl Game {
                 out.push(self.r("SC_LEAVE_BATTLE",json!({"ret":if valid{0}else{self.invalid()?},"battle_uid":uid,"battle_type":identity.kind,"battle_field_id":identity.field,"battle_result":result}))?);
                 out
             }
+            "CS_PAUSE_BATTLE" => {
+                let uid = r["battle_uid"].as_u64().unwrap_or(0);
+                let kind = i(r, "battle_type");
+                let field = i(r, "battle_field_id");
+                let pause = r["pause"].as_bool().unwrap_or(false);
+                let valid = self.phase == Phase::Entered
+                    && self
+                        .battles
+                        .encounters
+                        .iter()
+                        .any(|(id, (u, _))| *u == uid && id.kind == kind && id.field == field);
+                vec![self.r(
+                    "SC_PAUSE_BATTLE",
+                    json!({
+                        "result": if valid { 0 } else { self.invalid()? },
+                        "battle_uid": uid,
+                        "battle_type": kind,
+                        "battle_field_id": field,
+                        "pause": pause
+                    }),
+                )?]
+            }
+            "CS_BATTLE_LOG_REPORT" => {
+                let uid = r["battle_uid"].as_u64().unwrap_or(0);
+                let segment = i(r, "segment_id");
+                vec![self.r(
+                    "SC_BATTLE_LOG_REPORT",
+                    json!({"ret": 0, "battle_uid": uid, "segment_id": segment}),
+                )?]
+            }
             "CS_GET_BATTLE_DATA_REQ" => {
                 let key = i(r, "battle_key");
                 let play = &r["play_data"];
@@ -188,7 +252,7 @@ impl Game {
                     && key > 0
                     && play.is_object()
                     && (1..=20).contains(&ids.len())
-                    && ids.iter().all(|id| *id > 0)
+                    && ids.iter().all(|id| (1..=i64::from(u32::MAX)).contains(id))
                     && ids.iter().collect::<HashSet<_>>().len() == ids.len()
                     && monsters.len() <= 1024
                     && monsters.iter().all(|id| *id > 0)
@@ -197,42 +261,80 @@ impl Game {
                         *kind == i(play, "type") && *id == i(play, "id")
                     });
                 let definitions = rows(self.content.domain("battle_attributes"), "rows");
-                let missing = ids
+                let missing_ids: Vec<i64> = ids
                     .iter()
-                    .any(|id| !definitions.iter().any(|r| i(r, "AttributeID") == *id));
-                let unavailable = missing
-                    || !self.battles.issued.contains_key(&key) && self.battles.issued.len() >= 128;
+                    .copied()
+                    .filter(|id| !definitions.iter().any(|r| i(r, "AttributeID") == *id))
+                    .collect();
+                let use_fallback = fallback_battle_attr_enabled() && !definitions.is_empty();
+                let missing = !missing_ids.is_empty() && !use_fallback;
+                let unavailable = missing;
+                if !valid {
+                    tracing::warn!(
+                        event = "BATTLE_DATA_INVALID",
+                        battle_key = key,
+                        role = self.role()?,
+                        play_type = i(play, "type"),
+                        play_id = i(play, "id"),
+                        ?ids,
+                        monster_count = monsters.len()
+                    );
+                } else if missing {
+                    tracing::warn!(
+                        event = "BATTLE_DATA_UNAVAILABLE",
+                        battle_key = key,
+                        role = self.role()?,
+                        play_type = i(play, "type"),
+                        play_id = i(play, "id"),
+                        ?missing_ids
+                    );
+                }
                 let mut v = json!({"battle_key":key,"result":if !valid{self.invalid()?}else if unavailable{self.catalog().code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?}else{0},"play_data":identity});
                 if valid && !unavailable {
                     let data = ids
                         .iter()
                         .map(|id| {
-                            let row = definitions
-                                .iter()
-                                .find(|r| i(r, "AttributeID") == *id)
+                            let row = resolve_battle_row(definitions, *id, use_fallback)
                                 .context("Battle row disappeared")?;
                             let cipher = super::battle_codec::encrypt(
                                 self.role()? as u64,
                                 1,
                                 u32::try_from(*id)?,
-                                &super::battle_codec::encode_row(row)?,
+                                &super::battle_codec::encode_row(&row)?,
                             )?;
                             Ok(json!({"result":0,"attr_id":id,"data":cipher}))
                         })
                         .collect::<Result<Vec<_>>>()?;
                     v["data"] = json!(data);
+                    if !self.battles.issued.contains_key(&key)
+                        && self.battles.issued.len() >= 128
+                        && let Some(oldest) = self.battles.issued.keys().copied().min()
+                    {
+                        self.battles.issued.remove(&oldest);
+                    }
                     self.battles
                         .issued
                         .entry(key)
                         .or_insert_with(|| (i(play, "type"), i(play, "id"), HashSet::new()))
                         .2
                         .extend(ids);
-                    tracing::info!(
-                        event = "BATTLE_DATA_ISSUED",
-                        battle_key = key,
-                        role = self.role()?,
-                        rows = data.len()
-                    );
+                    if !missing_ids.is_empty() {
+                        tracing::warn!(
+                            event = "BATTLE_DATA_FALLBACK_ISSUED",
+                            battle_key = key,
+                            role = self.role()?,
+                            play_type = i(play, "type"),
+                            play_id = i(play, "id"),
+                            ?missing_ids
+                        );
+                    } else {
+                        tracing::info!(
+                            event = "BATTLE_DATA_ISSUED",
+                            battle_key = key,
+                            role = self.role()?,
+                            rows = data.len()
+                        );
+                    }
                 }
                 vec![self.r("SC_GET_BATTLE_DATA_RSP", v)?]
             }

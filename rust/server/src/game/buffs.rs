@@ -29,7 +29,7 @@ impl Game {
             } else {
                 (left_time - elapsed).max(0)
             };
-            if (left_time >= 0 && remaining == 0) || left_battle <= 0 {
+            if (left_time >= 0 && remaining == 0) || left_battle == 0 {
                 self.db()?.execute(
                     "DELETE FROM qy_buff WHERE role=?1 AND buff=?2",
                     params![self.role()?, id],
@@ -109,8 +109,10 @@ impl Game {
             self.r("SC_BUFF_SYNC", json!({"result": 0, "data": data}))?,
         ]))
     }
-    /// Buffs that survive one battle spend a battle count.
+    /// Buffs that count battles spend one battle count; time-only buffs
+    /// (`left_battle < 0`) stay active until their wall clock expires.
     pub(super) fn consume_battle_buffs(&self, changes: &mut Vec<Envelope>) -> Result<()> {
+        let now = i64::try_from(crate::now())?;
         let rows = query(
             self.db()?,
             "SELECT buff,attach_time,left_time,left_battle FROM qy_buff WHERE role=?1 ORDER BY buff",
@@ -120,7 +122,18 @@ impl Game {
             let id = i(&row, "buff");
             let attach_time = i(&row, "attach_time");
             let left_time = i(&row, "left_time");
-            let left_battle = i(&row, "left_battle") - 1;
+            let stored_battle = i(&row, "left_battle");
+            if stored_battle < 0 {
+                if left_time >= 0 && (now - attach_time).max(0) >= left_time {
+                    self.db()?.execute(
+                        "DELETE FROM qy_buff WHERE role=?1 AND buff=?2",
+                        params![self.role()?, id],
+                    )?;
+                    changes.push(self.r("SC_BUFF_DEL", json!({"result": 0, "id": id}))?);
+                }
+                continue;
+            }
+            let left_battle = stored_battle - 1;
             if left_battle <= 0 {
                 self.db()?.execute(
                     "DELETE FROM qy_buff WHERE role=?1 AND buff=?2",
@@ -129,6 +142,11 @@ impl Game {
                 changes.push(self.r("SC_BUFF_DEL", json!({"result": 0, "id": id}))?);
                 continue;
             }
+            let remaining = if left_time < 0 {
+                -1
+            } else {
+                (left_time - (now - attach_time).max(0)).max(0)
+            };
             self.db()?.execute(
                 "UPDATE qy_buff SET left_battle=?1 WHERE role=?2 AND buff=?3",
                 params![left_battle, self.role()?, id],
@@ -140,7 +158,7 @@ impl Game {
                     "data": {
                         "id": id,
                         "attach_time": attach_time,
-                        "left_time": left_time,
+                        "left_time": remaining,
                         "left_battle": left_battle,
                     },
                 }),
