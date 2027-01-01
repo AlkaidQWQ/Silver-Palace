@@ -2,6 +2,51 @@ use super::economy::{check, numbers};
 use super::*;
 use rusqlite::params;
 impl Game {
+    pub(super) fn set_team_level(&self, target: i64) -> Result<(String, Vec<Envelope>)> {
+        self.economic_tx(|| {
+            check(
+                self.content
+                    .row("economy", "p_teamleveltable", target)
+                    .is_some(),
+                "Team level out of range",
+            )?;
+            let before = self.level()?;
+            let required_world = self
+                .content
+                .table("economy", "p_worldleveltable")
+                .iter()
+                .filter(|r| i(r, "max_team_level") >= target)
+                .map(|r| i(r, "ID"))
+                .min()
+                .context("World level cap unavailable")?;
+            let current_world = i(&before, "world_level_max");
+            let new_world = current_world.max(required_world);
+            self.db()?.execute(
+                "UPDATE qy_progression SET level=?1,exp=0,world=?2 WHERE role=?3",
+                params![target, new_world, self.role()?],
+            )?;
+            if new_world > current_world {
+                self.set_feature_bytes(
+                    &format!("world_current_{}", self.role()?),
+                    new_world.to_string().as_bytes(),
+                )?;
+            }
+            let after = self.level()?;
+            let mut out = Vec::new();
+            if before != after {
+                out.push(self.r(
+                    "SC_PLAYER_LEVEL_DATA_NTF",
+                    json!({"result":0,"before_list":before,"update_list":after}),
+                )?);
+            }
+            Ok((
+                format!(
+                    "Local admin: team level {target}, world level {new_world}. Quest progress preserved."
+                ),
+                out,
+            ))
+        })
+    }
     pub(super) fn maximize(
         &self,
         category: &str,

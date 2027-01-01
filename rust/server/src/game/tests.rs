@@ -648,7 +648,11 @@ fn native_bot_bulk_grant_is_idempotent_and_all_new_menu_queries_encode() -> Resu
     let request = json!({"peer_role_id":1,"msg_type":1,"content":"/give all"});
     let replies = env.call("CS_CHAT_SEND_MSG", request.clone())?;
     assert_eq!(replies[0]["result"], 0);
-    let text = replies.last().unwrap()["msg"]["content"].as_str().unwrap();
+    let text = replies
+        .iter()
+        .rev()
+        .find_map(|r| r["msg"]["content"].as_str())
+        .unwrap();
     assert!(text.contains("item IDs updated"), "{text}");
     let before = env
         .game
@@ -3445,24 +3449,216 @@ fn wanted_hotel_meta_credit_talent_shop_settlement_and_lock_picking() -> Result<
 }
 
 #[test]
-fn tutorial_draw_guarantees_11041004_on_quest_11002_step_11002061() -> Result<()> {
+fn gacha_unlock_pushes_live_and_tutorial_draw_completes_11002() -> Result<()> {
     let mut env = TestGame::new()?;
     let role = env.game.role()?;
     env.game.db()?.execute("DELETE FROM offline_quest WHERE role=?1 AND type=1 AND task=11002", [role])?;
     env.game.db()?.execute("DELETE FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11002", [role])?;
+    env.game.db()?.execute("DELETE FROM qy_unlock WHERE role=?1 AND kind='feature' AND id=17", [role])?;
     env.game.quest_begin(1, 11002)?;
     env.game.db()?.execute(
-        "UPDATE offline_quest SET step=11002061,activated=1,finished=0 WHERE role=?1 AND type=1 AND task=11002",
+        "UPDATE offline_quest SET step=11002054,activated=1,finished=0 WHERE role=?1 AND type=1 AND task=11002",
         [role],
     )?;
-    env.game.admin_command("/give 21100001 1")?;
+    let before = env.reply("CS_UNLOCK_DATA_GET", json!({}), "SC_UNLOCK_DATA_GET")?;
+    assert!(
+        !rows(&before, "unlock_feature_list")
+            .iter()
+            .any(|f| i(f, "feature_id") == 17)
+    );
+    let unlock_ntf = env.reply(
+        "CS_TASK_ACTION_UPDATE",
+        json!({"task_type": 1, "action_id": 1100205400, "progress": 1}),
+        "SC_UNLOCK_FEATURE_UPDATE_NTF",
+    )?;
+    assert!(
+        rows(&unlock_ntf, "unlock_feature_list")
+            .iter()
+            .any(|f| i(f, "feature_id") == 17)
+    );
+    env.reply(
+        "CS_TASK_ACTION_UPDATE",
+        json!({"task_type": 1, "action_id": 1100205900, "progress": 1}),
+        "SC_TASK_ACTION_UPDATE",
+    )?;
+    assert_eq!(env.game.owned(21100001)?, 1);
+    assert_eq!(
+        env.game.quest(1, 11002)?.unwrap().0["current_step"]["step_id"],
+        11002061
+    );
     let gacha = env.reply(
         "CS_Do_Gacha_Req",
         json!({"pool_id": 1001, "is_mult": false}),
         "SC_Gacha_Result",
     )?;
     assert_eq!(gacha["result"], 0);
+    assert_eq!(env.game.owned(21100001)?, 0);
     assert_eq!(env.game.owned(11041004)?, 1);
+    assert!(env.game.quest(1, 11002)?.unwrap().1);
+    Ok(())
+}
+
+#[test]
+fn team_level_command_world_level_unlock_and_persistence_protocols_work() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+
+    // 1) /level 16 sets exact team level while keeping world level 1 and unlocks quest 99988.
+    env.game.quest_begin(1, 99988)?;
+    env.game.db()?.execute(
+        "UPDATE offline_quest SET step=9998801,activated=1,finished=0 WHERE role=?1 AND type=1 AND task=99988",
+        [role],
+    )?;
+    env.game.admin_command("/level 16")?;
+    let lv = env.game.level()?;
+    assert_eq!(i(&lv, "team_level"), 16);
+    assert_eq!(i(&lv, "world_level_max"), 1);
+    env.game.quest_pump()?;
+    assert!(env.game.quest(1, 99988)?.unwrap().1);
+
+    // 2) Map target tracking persistence
+    let track = env.reply(
+        "CS_MAP_TRACK_TARGET",
+        json!({"map_id": 100001001001u64, "tag_id": 9001u64, "tag_type": 2u32}),
+        "SC_MAP_TRACK_TARGET",
+    )?;
+    assert_eq!(track["result"], 0);
+    let all_targets = env.reply("CS_MAP_GET_ALL_TARGETS", json!({}), "SC_MAP_GET_ALL_TARGETS")?;
+    assert_eq!(rows(&all_targets, "tracked_target_list").len(), 1);
+    assert_eq!(i(&rows(&all_targets, "tracked_target_list")[0], "tag_id"), 9001);
+    let cancel = env.reply(
+        "CS_MAP_CANCEL_TRACK_TARGET",
+        json!({"map_id": 100001001001u64, "tag_id": 9001u64, "tag_type": 2u32}),
+        "SC_MAP_CANCEL_TRACK_TARGET",
+    )?;
+    assert_eq!(cancel["result"], 0);
+    let empty_targets = env.reply("CS_MAP_GET_ALL_TARGETS", json!({}), "SC_MAP_GET_ALL_TARGETS")?;
+    assert!(rows(&empty_targets, "tracked_target_list").is_empty());
+
+    // 3) InteractState update / query / delete
+    let upd = env.reply(
+        "CS_INTERACTSTATE_UPDATE_REQ",
+        json!({"interact_state": {"type": 1, "inst_id": 17010100, "state": 2}}),
+        "SC_INTERACTSTATE_UPDATE_RSP",
+    )?;
+    assert_eq!(upd["result"], 0);
+    let states = env.reply("CS_INTERACTSTATE_ALL_DATA_REQ", json!({}), "SC_INTERACTSTATE_ALL_DATA_RSP")?;
+    assert_eq!(rows(&states, "interact_states").len(), 1);
+    env.reply(
+        "CS_INTERACTSTATE_DEL_REQ",
+        json!({"type": 1, "inst_id": 17010100}),
+        "SC_INTERACTSTATE_DEL_RSP",
+    )?;
+    let states_after = env.reply("CS_INTERACTSTATE_ALL_DATA_REQ", json!({}), "SC_INTERACTSTATE_ALL_DATA_RSP")?;
+    assert!(rows(&states_after, "interact_states").is_empty());
+
+    // 4) NPC interact records, guide book, favorite gameplay, urban memory track, redpoints, blackboard
+    let trig = env.reply(
+        "CS_NPC_INTERACT_RECORD_TRIGGER",
+        json!({"record": {"npc_id": 17010100u64, "interact_state": 2}}),
+        "SC_NPC_INTERACT_RECORD_TRIGGER",
+    )?;
+    assert_eq!(trig["result"], 0);
+    let recs = env.reply("CS_NPC_INTERACT_RECORD_GET_DATA", json!({}), "SC_NPC_INTERACT_RECORD_GET_DATA")?;
+    assert_eq!(rows(&recs, "records").len(), 1);
+
+    let guide_set = env.reply(
+        "CS_CHANGE_GUIDING_CHARACTER_REQ",
+        json!({"character_id": 1001}),
+        "SC_CHANGE_GUIDING_CHARACTER_RSP",
+    )?;
+    assert_eq!(guide_set["result"], 0);
+    let mat_set = env.reply(
+        "CS_CHANGE_MATERIAL_SWITCH_REQ",
+        json!({"material_switch_state": true}),
+        "SC_CHANGE_MATERIAL_SWITCH_RSP",
+    )?;
+    assert_eq!(mat_set["result"], 0);
+    let guide_get = env.reply("CS_CHARACTER_GUIDE_BOOK_REQ", json!({}), "SC_CHARACTER_GUIDE_BOOK_RSP")?;
+    assert_eq!(i(&guide_get, "character_id"), 1001);
+    assert_eq!(guide_get["material_switch_state"], true);
+
+    env.reply(
+        "CS_FAVORITE_GAMEPLAY_CHANGE_REQ",
+        json!({"entry_id": 207004, "is_add": true}),
+        "SC_FAVORITE_GAMEPLAY_CHANGE_RSP",
+    )?;
+    let favs = env.reply("CS_FAVORITE_GAMEPLAY_FULL_REQ", json!({}), "SC_FAVORITE_GAMEPLAY_FULL_RSP")?;
+    assert_eq!(numbers(&favs, "favorite_ids"), vec![207004]);
+
+    env.reply(
+        "CS_URBAN_MEMORY_SET_TRACK_REQ",
+        json!({"tracked_core_collection_id": 555u64}),
+        "SC_URBAN_MEMORY_SET_TRACK_RSP",
+    )?;
+    let um = env.reply("CS_URBAN_MEMORY_GET_TRACK_REQ", json!({}), "SC_URBAN_MEMORY_GET_TRACK_RSP")?;
+    assert_eq!(i(&um, "tracked_core_collection_id"), 555);
+
+    let rp_mark = env.reply(
+        "CS_REQ_REDPOINT_MARKREAD",
+        json!({"mark_static_read_list": [101], "mark_dynamic_read_list": [{"red_point_id": 202, "bussiness_ids": [999u64]}]}),
+        "SC_RES_REDPOINT_MARKREAD",
+    )?;
+    assert_eq!(rp_mark["result"], 0);
+    let rp_list = env.reply("CS_REQ_REDPOINT_LIST", json!({}), "SC_RES_REDPOINT_LIST")?;
+    assert_eq!(numbers(&rp_list, "static_red_point_list"), vec![101]);
+    assert_eq!(rows(&rp_list, "dynamic_red_point_list").len(), 1);
+
+    let bb_upd = env.reply(
+        "CS_BLACKBOARD_UPDATE_REQ",
+        json!({"group_id": 1, "chars": [{"char_uid": 1u64, "entries": [{"key": b"hp_ratio", "value": 0.75}]}]}),
+        "SC_BLACKBOARD_UPDATE_RSP",
+    )?;
+    assert_eq!(bb_upd["result"], 0);
+    let bb_qry = env.reply("CS_BLACKBOARD_QUERY_REQ", json!({"group_id": 1}), "SC_BLACKBOARD_QUERY_RSP")?;
+    assert_eq!(rows(&bb_qry, "chars").len(), 1);
+
+    // 5) Profile showcase characters, role rename, friend lists, and item decomposition
+    let inst = i(&env.game.characters()?[0], "inst_id");
+    let disp_set = env.reply(
+        "CS_PROFILE_CHANGE_DISPLAY_CHARACTERS_REQ",
+        json!({"display_character_id_list": [inst]}),
+        "SC_PROFILE_CHANGE_DISPLAY_CHARACTERS_RSP",
+    )?;
+    assert_eq!(disp_set["result"], 0);
+    assert_eq!(rows(&disp_set, "display_character_list").len(), 1);
+    let disp_qry = env.reply(
+        "CS_PROFILE_QUERY_DISPLAY_CHARACTERS_REQ",
+        json!({"uid": role, "display_character_id_list": [inst]}),
+        "SC_PROFILE_QUERY_DISPLAY_CHARACTERS_RSP",
+    )?;
+    assert_eq!(disp_qry["result"], 0);
+    assert_eq!(rows(&disp_qry, "query_result_list").len(), 1);
+
+    let renamed = env.reply(
+        "CS_RENAME_ROLE",
+        json!({"new_name": "Aimi".as_bytes()}),
+        "SC_RENAME_ROLE",
+    )?;
+    assert_eq!(renamed["result"], 0);
+    let full_profile = env.reply("CS_PROFILE_FULL_DATA_REQ", json!({}), "SC_PROFILE_FULL_DATA_RSP")?;
+    assert_eq!(blob(&full_profile["profile_data"]["name"])?, b"Aimi");
+
+    for (req, rsp) in [
+        ("CS_FRIEND_RECEIVED_APPLY_LIST_REQ", "SC_FRIEND_RECEIVED_APPLY_LIST_RSP"),
+        ("CS_FRIEND_SENT_APPLY_LIST_REQ", "SC_FRIEND_SENT_APPLY_LIST_RSP"),
+        ("CS_FRIEND_RECOMMEND_LIST_REQ", "SC_FRIEND_RECOMMEND_LIST_RSP"),
+        ("CS_FRIEND_BLACKLIST_REQ", "SC_FRIEND_BLACKLIST_RSP"),
+    ] {
+        let r = env.reply(req, json!({}), rsp)?;
+        assert_eq!(r["result"], 0);
+    }
+
+    env.game.admin_command("/give 41030001 5")?;
+    let before_41030004 = env.game.stack(41030004)?;
+    let decomp = env.reply(
+        "CS_DECOMPOSE_ITEM",
+        json!({"items": [{"item_id": 41030001, "count": 2}]}),
+        "SC_DECOMPOSE_ITEM",
+    )?;
+    assert_eq!(decomp["result"], 0);
+    assert_eq!(env.game.stack(41030001)?, 3);
+    assert_eq!(env.game.stack(41030004)?, before_41030004 + 40);
     Ok(())
 }
 
@@ -3674,6 +3870,160 @@ fn collection_random_non_negative_and_dynamic_destroy_returns_full_item() -> Res
 }
 
 #[test]
+fn shops_unlock_food_and_condition_gated_port_shop() -> Result<()> {
+    let mut env = TestGame::new()?;
+    // Food shop 201 (`NeedDecSatiety = true`) is ready and purchasable.
+    let food = env.reply("CS_SHOP_GOODS", json!({"shop_id": 201}), "SC_SHOP_GOODS")?;
+    assert_eq!(i(&food, "result"), 0);
+    let good_201 = rows(&food, "goods")
+        .iter()
+        .find(|g| i(g, "id") == 20100001)
+        .context("food shop good 20100001 missing")?;
+    assert_eq!(good_201["precond_met"], true);
+    env.game.admin_command("/give 1 5000")?;
+    let buy_food = env.reply(
+        "CS_SHOP_BUY",
+        json!({"shop_id": 201, "goods": [{"id": 20100001, "num": 1}]}),
+        "SC_SHOP_BUY",
+    )?;
+    assert_eq!(i(&buy_food, "result"), 0);
+
+    // Argent Port shop 302 (`UnlockCondition = 415002101`) is locked until condition unlocks.
+    let port_locked = env.reply("CS_SHOP_GOODS", json!({"shop_id": 302}), "SC_SHOP_GOODS")?;
+    assert_eq!(i(&port_locked, "result"), 0);
+    let good_302_locked = rows(&port_locked, "goods")
+        .iter()
+        .find(|g| i(g, "id") == 30201028)
+        .context("port shop good 30201028 missing")?;
+    assert_eq!(good_302_locked["precond_met"], false);
+
+    env.game.unlock("condition", 415002101)?;
+    let port_open = env.reply("CS_SHOP_GOODS", json!({"shop_id": 302}), "SC_SHOP_GOODS")?;
+    let good_302_open = rows(&port_open, "goods")
+        .iter()
+        .find(|g| i(g, "id") == 30201028)
+        .context("port shop good 30201028 missing")?;
+    assert_eq!(good_302_open["precond_met"], true);
+    env.game.admin_command("/give 21100008 20000")?;
+    let buy_port = env.reply(
+        "CS_SHOP_BUY",
+        json!({"shop_id": 302, "goods": [{"id": 30201028, "num": 1}]}),
+        "SC_SHOP_BUY",
+    )?;
+    assert_eq!(i(&buy_port, "result"), 0);
+    Ok(())
+}
+
+#[test]
+fn progression_events_unlock_guide_features_and_track_dungeon_abyss_wanted_affinity() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+
+    // Clear pre-seeded tutorial guide state so we test fresh live feature unlock.
+    env.game
+        .db()?
+        .execute("DELETE FROM qy_guide_state WHERE role=?1", [role])?;
+    env.game.db()?.execute(
+        "DELETE FROM qy_unlock WHERE role=?1 AND kind='feature' AND id IN (45, 72)",
+        [role],
+    )?;
+
+    // Prime feature snapshot so live feature-unlock notifications fire.
+    let before = env.reply("CS_UNLOCK_DATA_GET", json!({}), "SC_UNLOCK_DATA_GET")?;
+    assert!(
+        !rows(&before, "unlock_feature_list")
+            .iter()
+            .any(|f| i(f, "feature_id") == 72 || i(f, "feature_id") == 45)
+    );
+
+    // Completing guide group 1002 satisfies GES_GuideGroup -> unlocks feature 72 live.
+    let ntf_72 = env.reply(
+        "CS_ROOKIE_GUIDE_STEP_COMPLETE_REQ",
+        json!({"guide_id": 1002, "step_id": 0}),
+        "SC_UNLOCK_FEATURE_UPDATE_NTF",
+    )?;
+    assert!(
+        rows(&ntf_72, "unlock_feature_list")
+            .iter()
+            .any(|f| i(f, "feature_id") == 72),
+        "completing guide 1002 must live-unlock feature 72 via GES_GuideGroup"
+    );
+
+    // Completing guide group 1009 satisfies GES_Guide(2100901) -> unlocks feature 45 live.
+    let ntf_45 = env.reply(
+        "CS_ROOKIE_GUIDE_STEP_COMPLETE_REQ",
+        json!({"guide_id": 1009, "step_id": 0}),
+        "SC_UNLOCK_FEATURE_UPDATE_NTF",
+    )?;
+    assert!(
+        rows(&ntf_45, "unlock_feature_list")
+            .iter()
+            .any(|f| i(f, "feature_id") == 45),
+        "completing guide 1009 must live-unlock feature 45 via GES_Guide"
+    );
+
+    // Verify dungeon, wanted, abyss, affinity, login-days, and unlock-feature progress queries.
+    env.game.db()?.execute(
+        "INSERT OR REPLACE INTO qy_dungeon_finish VALUES(?1,310001,2)",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "INSERT OR REPLACE INTO qy_abyss_clear VALUES(?1,1000,5,3,1)",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "INSERT OR REPLACE INTO qy_wanted_entry VALUES(?1,10101,101,1,4)",
+        [role],
+    )?;
+    let e = env.game.content.systems["enums"]["GlobalEventSub"].clone();
+    assert_eq!(
+        env.game
+            .event_progress(i(&e, "GES_DungeonCount"), &[json!("310001")])?,
+        Some(2)
+    );
+    assert_eq!(
+        env.game
+            .event_progress(i(&e, "GES_DungeonCount"), &[json!("310001"), json!("310002")])?,
+        Some(2)
+    );
+    assert_eq!(
+        env.game
+            .event_progress(i(&e, "GES_DungeonTypeCount"), &[json!("17")])?,
+        Some(2)
+    );
+    assert_eq!(
+        env.game
+            .event_progress(i(&e, "GES_AbyssHighestLayer"), &[json!("1000")])?,
+        Some(5)
+    );
+    assert_eq!(
+        env.game
+            .event_progress(i(&e, "GES_AbyssTotalStar"), &[json!("1000")])?,
+        Some(3)
+    );
+    assert_eq!(
+        env.game
+            .event_progress(i(&e, "GES_WantedPosterFinish"), &[json!("10101")])?,
+        Some(4)
+    );
+    assert_eq!(
+        env.game
+            .event_progress(i(&e, "GES_WantedPosterFinish"), &[json!("0")])?,
+        Some(4)
+    );
+    assert_eq!(
+        env.game
+            .event_progress(i(&e, "GES_UnlockFeature"), &[json!("72"), json!("45")])?,
+        Some(2)
+    );
+    assert_eq!(
+        env.game.event_progress(i(&e, "GES_PlayerLoginDays"), &[])?,
+        Some(1)
+    );
+    Ok(())
+}
+
+#[test]
 fn battle_pause_log_report_and_fallback_attr_roundtrip() -> Result<()> {
     let mut env = TestGame::new()?;
     let field = i(
@@ -3750,6 +4100,561 @@ fn battle_pause_log_report_and_fallback_attr_roundtrip() -> Result<()> {
     let decoded = super::battle_codec::decode_row(&plain)?;
     assert_eq!(i(&decoded, "AttributeID"), 999001);
     assert!(i(&decoded, "MAXHP") > 0);
+    Ok(())
+}
+
+#[test]
+fn unlock_data_evaluates_guide_conditions_teleport_notifies_and_patrol_butler_wind_work() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+
+    // 1) CS_UNLOCK_DATA_GET evaluates graphic-guide conditions (301004101 depends on feature 7)
+    // and completing guide 20013 live-pushes SC_UNLOCK_CONDITION_UPDATE_NTF with 30306101.
+    env.game
+        .db()?
+        .execute("DELETE FROM qy_unlock WHERE role=?1 AND kind='condition'", [role])?;
+    env.game
+        .db()?
+        .execute("DELETE FROM qy_guide_state WHERE role=?1 AND guide=20013", [role])?;
+    env.game.unlock("feature", 7)?;
+    let unlock_data = env.reply("CS_UNLOCK_DATA_GET", json!({}), "SC_UNLOCK_DATA_GET")?;
+    assert_eq!(i(&unlock_data, "result"), 0);
+    assert!(
+        numbers(&unlock_data, "unlock_condition_list").contains(&301004101),
+        "CS_UNLOCK_DATA_GET must evaluate and return satisfied graphic-guide conditions"
+    );
+    let cond_ntf = env.reply(
+        "CS_ROOKIE_GUIDE_STEP_COMPLETE_REQ",
+        json!({"guide_id": 20013, "step_id": 0}),
+        "SC_UNLOCK_CONDITION_UPDATE_NTF",
+    )?;
+    assert!(
+        numbers(&cond_ntf, "unlock_condition_list").contains(&30306101),
+        "completing guide 20013 must live-push condition 30306101"
+    );
+
+    // 2) CS_REQ_UNLOCK_TELEPORT tolerates UDP sync lag (10 m > 3.5 m), unlocks subregion,
+    // and pushes SC_UNLOCK_TELEPORT_NTF + SC_UNLOCK_SUB_REGION_NTF.
+    env.game.db()?.execute(
+        "DELETE FROM qy_unlock WHERE role=?1 AND kind IN ('teleport','subregion')",
+        [role],
+    )?;
+    // Teleport 11142401 is at (47061.05, 26345.85, 38145.10) in MapID 100001001004.
+    env.game.db()?.execute(
+        "INSERT INTO offline_position VALUES(?1,100001001001,48061,26345,38145) ON CONFLICT(role,map) DO UPDATE SET x=excluded.x,y=excluded.y,z=excluded.z",
+        [role],
+    )?;
+    let req = env.game.catalog().reply(
+        "CS_REQ_UNLOCK_TELEPORT",
+        &json!({"teleport_id": 11142401u64}),
+    )?;
+    let replies = env.game.process(req, 123456789, 31214)?;
+    let names: Vec<String> = replies
+        .iter()
+        .map(|e| Ok(env.game.catalog().commands[&e.command()?].name.clone()))
+        .collect::<Result<_>>()?;
+    assert!(names.iter().any(|n| n == "SC_RES_UNLOCK_TELEPORT"));
+    assert!(names.iter().any(|n| n == "SC_UNLOCK_TELEPORT_NTF"));
+    assert!(names.iter().any(|n| n == "SC_UNLOCK_SUB_REGION_NTF"));
+
+    // 3) CS_PATROL_MONSTER_POS_REQ succeeds cleanly even when clusters lack Position/Rotation.
+    let patrol = env.reply(
+        "CS_PATROL_MONSTER_POS_REQ",
+        json!({"block_list": [100001001004i64]}),
+        "SC_PATROL_MONSTER_POS_RES",
+    )?;
+    assert_eq!(i(&patrol, "result"), 0);
+
+    // 4) CS_HOUSE_BUTLER_INFO_REQ and Wind Road unlock/query work cleanly.
+    let butler = env.reply(
+        "CS_HOUSE_BUTLER_INFO_REQ",
+        json!({"house_id": 1}),
+        "SC_HOUSE_BUTLER_INFO_RSP",
+    )?;
+    assert_eq!(i(&butler, "result"), 0);
+    assert_eq!(i(&butler, "house_id"), 1);
+
+    let wr_unlock = env.reply(
+        "CS_REQ_UNLOCK_WIND_ROAD_BY_COST",
+        json!({"wind_road_id": 1001u64}),
+        "SC_RES_UNLOCK_WIND_ROAD_BY_COST",
+    )?;
+    assert_eq!(i(&wr_unlock, "result"), 0);
+    let wr_list = env.reply(
+        "CS_REQ_UNLOCKED_WIND_ROADS",
+        json!({}),
+        "SC_RES_UNLOCKED_WIND_ROADS",
+    )?;
+    assert_eq!(i(&wr_list, "result"), 0);
+    assert_eq!(rows(&wr_list, "wind_roads").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn belong_world_teleports_unlock_and_appear_in_city_entry_and_region_progress() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    // Teleport 11212403 lives in MapID 103001001004 (WorldID 103, BelongWorldID 100, SP_OW_Main).
+    let point = env
+        .game
+        .content
+        .row("travel", "p_functionalnpctable_main", 11212403)
+        .context("teleport 11212403 missing")?
+        .clone();
+    let coords = rows(&point["Position"], "items");
+    let px = coords[1].as_str().unwrap().parse::<f64>()?.round() as i64;
+    let py = coords[2].as_str().unwrap().parse::<f64>()?.round() as i64;
+    let pz = coords[3].as_str().unwrap().parse::<f64>()?.round() as i64;
+
+    env.game.db()?.execute(
+        "DELETE FROM qy_unlock WHERE role=?1 AND kind IN ('teleport','subregion')",
+        [role],
+    )?;
+    // Walking into sub-world 103 (BelongWorldID=100) sends CS_LOCATION_SYNC with map_id 103001001004.
+    env.call(
+        "CS_LOCATION_SYNC",
+        json!({"map_id": 103001001004u64, "location": {"x": px + 500, "y": py, "z": pz}}),
+    )?;
+
+    let req = env.game.catalog().reply(
+        "CS_REQ_UNLOCK_TELEPORT",
+        &json!({"teleport_id": 11212403u64}),
+    )?;
+    let replies = env.game.process(req, 123456789, 31214)?;
+    let names: Vec<String> = replies
+        .iter()
+        .map(|e| Ok(env.game.catalog().commands[&e.command()?].name.clone()))
+        .collect::<Result<_>>()?;
+    assert!(names.iter().any(|n| n == "SC_RES_UNLOCK_TELEPORT"));
+    assert!(names.iter().any(|n| n == "SC_UNLOCK_TELEPORT_NTF"));
+    assert!(names.iter().any(|n| n == "SC_UNLOCK_SUB_REGION_NTF"));
+
+    // Region progress includes the newly unlocked 103001001 / 103001001004 subregion.
+    let progress = env.reply("CS_REQ_REGION_PROGRESS", json!({}), "SC_RES_REGION_PROGRESS")?;
+    assert_eq!(i(&progress, "result"), 0);
+    assert!(
+        rows(&progress, "region_progress").iter().any(|r| {
+            i(r, "region_id") == 103001001
+                && rows(r, "sub_region_progress")
+                    .iter()
+                    .any(|s| i(s, "sub_region_id") == 103001001004)
+        }),
+        "BelongWorldID=100 subregion must appear in SC_RES_REGION_PROGRESS"
+    );
+
+    // City map entry includes BelongWorldID=100 unlocked teleports.
+    let mut entry = json!({});
+    env.game.travel_entry(&mut entry)?;
+    assert!(
+        numbers(&entry, "unlocked_teleport_id_list").contains(&11212403),
+        "city travel_entry must include BelongWorldID=100 unlocked teleports"
+    );
+    Ok(())
+}
+
+#[test]
+fn periodic_store_shop_limits_refined_gear_attrs_and_battle_blackboard_work() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+
+    // 1) Store monthly item 30004 (Charge_Type=4, Limit_Type=4, Limit_Count=1, Cost=480 of 21100003).
+    env.game.admin_command("/give 21100003 2000")?;
+    let list = env.reply(
+        "CS_STORE_GOODS_LIST_REQ",
+        json!({"charge_type": 4}),
+        "SC_STORE_GOODS_LIST_RSP",
+    )?;
+    assert_eq!(i(&list, "result"), 0);
+    let g30004 = rows(&list, "goods")
+        .iter()
+        .find(|g| i(g, "id") == 30004)
+        .context("store good 30004 missing")?;
+    assert_eq!(g30004["system_disable"], false);
+    assert_eq!(i(g30004, "remaining_count"), 1);
+
+    let buy1 = env.reply(
+        "CS_STORE_GOODS_BUY_REQ",
+        json!({"charge_type": 4, "id": 30004, "num": 1}),
+        "SC_STORE_GOODS_BUY_RSP",
+    )?;
+    assert_eq!(i(&buy1, "result"), 0);
+    let buy2 = env.reply(
+        "CS_STORE_GOODS_BUY_REQ",
+        json!({"charge_type": 4, "id": 30004, "num": 1}),
+        "SC_STORE_GOODS_BUY_RSP",
+    )?;
+    assert_ne!(i(&buy2, "result"), 0, "monthly store limit must block second buy");
+
+    // 2) Shop periodic-limit item (shop 197, good 19701005: LimitType=4, LimitNum=2, Cost=90 of 21100003).
+    let shop197 = env.reply("CS_SHOP_GOODS", json!({"shop_id": 197}), "SC_SHOP_GOODS")?;
+    assert_eq!(i(&shop197, "result"), 0);
+    if let Some(g) = rows(&shop197, "goods")
+        .iter()
+        .find(|g| i(g, "id") == 19701005)
+    {
+        assert_eq!(g["precond_met"], true);
+        assert_eq!(i(g, "period_type"), 4);
+        assert_eq!(i(g, "period_num"), 0);
+        let sbuy1 = env.reply(
+            "CS_SHOP_BUY",
+            json!({"shop_id": 197, "goods": [{"id": 19701005, "num": 2}]}),
+            "SC_SHOP_BUY",
+        )?;
+        assert_eq!(i(&sbuy1, "result"), 0);
+        let sbuy2 = env.reply(
+            "CS_SHOP_BUY",
+            json!({"shop_id": 197, "goods": [{"id": 19701005, "num": 1}]}),
+            "SC_SHOP_BUY",
+        )?;
+        assert_ne!(i(&sbuy2, "result"), 0, "shop limit must block purchase beyond LimitNum");
+    }
+
+    // 3) Refined/enchanted equipment computes base attributes without crashing CS_OUTSIDE_ATTRIB_QUERY.
+    let chars = env.game.characters()?;
+    let char_inst = i(&chars[0], "inst_id");
+    let equip_tid = i(
+        env.game
+            .content
+            .table("economy", "p_mainequipmenttable")
+            .iter()
+            .find(|r| i(r, "EquipmentLevel") <= i(&chars[0], "level"))
+            .context("equipable main equipment missing")?,
+        "ID",
+    );
+    env.game.admin_command(&format!("/give {equip_tid} 1"))?;
+    let equip_uid: i64 = env.game.db()?.query_row(
+        "SELECT uid FROM qy_equipment WHERE role=?1 AND template=?2 LIMIT 1",
+        params![role, equip_tid],
+        |r| r.get(0),
+    )?;
+    let wear = env.reply(
+        "CS_EQUIPMENT_WEAR",
+        json!({"uid": equip_uid, "owner_uid": char_inst}),
+        "SC_EQUIPMENT_WEAR",
+    )?;
+    assert_eq!(i(&wear, "result"), 0);
+    let raw_eq = query(
+        env.game.db()?,
+        "SELECT data FROM qy_equipment WHERE role=?1 AND uid=?2",
+        params![role, equip_uid],
+    )?;
+    let mut eq_data = env
+        .game
+        .catalog()
+        .decode("msg.CmdEquipmentData", &blob(&raw_eq[0]["data"])?)?;
+    eq_data["refine_level_array"] = json!([2]);
+    eq_data["enchant_data"] = json!({"slots": []});
+    let encoded_eq = env
+        .game
+        .catalog()
+        .encode("msg.CmdEquipmentData", &eq_data)?;
+    env.game.db()?.execute(
+        "UPDATE qy_equipment SET data=?1 WHERE role=?2 AND uid=?3",
+        params![encoded_eq, role, equip_uid],
+    )?;
+    let attrs = env.reply(
+        "CS_OUTSIDE_ATTRIB_QUERY",
+        json!({"inst_id": [char_inst]}),
+        "SC_OUTSIDE_ATTRIB_QUERY",
+    )?;
+    assert_eq!(i(&attrs, "result"), 0);
+    assert!(!rows(&attrs, "data").is_empty());
+
+    // 4) CS_ENTER_BATTLE supports non-zero blackboard_group and echoes persisted blackboard_chars.
+    let bb_upd = env.reply(
+        "CS_BLACKBOARD_UPDATE_REQ",
+        json!({"group_id": 5, "chars": [{"char_uid": char_inst as u64, "entries": [{"key": b"hp", "value": 0.9}]}]}),
+        "SC_BLACKBOARD_UPDATE_RSP",
+    )?;
+    assert_eq!(i(&bb_upd, "result"), 0);
+    let field = i(
+        env.game
+            .content
+            .table("catalog", "c_battlefieldsystemtable")
+            .first()
+            .context("battle field missing")?,
+        "ID",
+    );
+    let invalid = env
+        .game
+        .content
+        .enum_value("EBattleType", "ENM_BATTLE_TYPE_INVALID")?;
+    let max = env
+        .game
+        .content
+        .enum_value("EBattleType", "ENM_BATTLE_TYPE_MAX")?;
+    let kind = *env.game.catalog().enums["msg.EBattleType"]
+        .values()
+        .filter(|v| **v > invalid && **v < max)
+        .min()
+        .unwrap();
+    let source = env
+        .game
+        .content
+        .enum_value("EnmMonsterFromType", "EMONSTER_FROM_INVALID")?;
+    let entered = env.reply(
+        "CS_ENTER_BATTLE",
+        json!({"battle_type": kind, "battle_field_id": field, "battle_inst_id": 0, "monster_from_type": source, "blackboard_group": 5, "battle_play_id": 88}),
+        "SC_ENTER_BATTLE",
+    )?;
+    assert_eq!(i(&entered, "ret"), 0);
+    assert_eq!(i(&entered, "blackboard_group"), 5);
+    assert_eq!(rows(&entered, "blackboard_chars").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn letters_deliver_on_affinity_level_and_reply_option_followup() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    // Event 5 letter 31150017 triggers at character 1004 affinity level 3;
+    // Event 8 follow-up letter 31150030 triggers on replying 31150017 with option 7001.
+    env.game.db()?.execute(
+        "INSERT OR IGNORE INTO qy_character(role,character,level) VALUES(?1,1004,1)",
+        [role],
+    )?;
+    let uid: i64 = env.game.db()?.query_row(
+        "SELECT instance FROM qy_character WHERE role=?1 AND character=1004",
+        [role],
+        |r| r.get(0),
+    )?;
+    env.call("CS_REQ_AFFINITY_INFO", json!({}))?;
+    let row = query(
+        env.game.db()?,
+        "SELECT data FROM qy_affinity WHERE role=?1 AND uid=?2",
+        params![role, uid],
+    )?;
+    let mut info = env
+        .game
+        .catalog()
+        .decode("msg.AffinityInfo", &blob(&row[0]["data"])?)?;
+    info["level"] = json!(3);
+    let encoded = env.game.catalog().encode("msg.AffinityInfo", &info)?;
+    env.game.db()?.execute(
+        "UPDATE qy_affinity SET data=?1 WHERE role=?2 AND uid=?3",
+        params![encoded, role, uid],
+    )?;
+
+    let all = env.reply("CS_LETTER_ALL_REQ", json!({}), "SC_LETTER_ALL_RSP")?;
+    assert_eq!(i(&all, "result"), 0);
+    assert!(
+        rows(&all, "letter_datas")
+            .iter()
+            .any(|l| i(l, "id") == 31150017),
+        "Event 5 affinity letter 31150017 must be delivered at affinity level 3"
+    );
+
+    let read = env.reply(
+        "CS_LETTER_READ_REQ",
+        json!({"letter_id": 31150017}),
+        "SC_LETTER_READ_RSP",
+    )?;
+    assert_eq!(i(&read, "result"), 0);
+
+    let reply_req = env.game.catalog().reply(
+        "CS_LETTER_REPLY_REQ",
+        &json!({"letter_id": 31150017, "option_id": 7001}),
+    )?;
+    let reply_envelopes = env.game.process(reply_req, 123456789, 31214)?;
+    let mut saw_followup_ntf = false;
+    for e in &reply_envelopes {
+        if env.game.catalog().commands[&e.command()?].name == "SC_LETTER_RECV_NTF" {
+            let body = env
+                .game
+                .catalog()
+                .decode(env.game.catalog().command_type(e.command()?)?, &e.body)?;
+            if i(&body["letter_data"], "id") == 31150030 {
+                saw_followup_ntf = true;
+            }
+        }
+    }
+    assert!(
+        saw_followup_ntf,
+        "replying to 31150017 with option 7001 must immediately push Event 8 follow-up letter 31150030"
+    );
+    Ok(())
+}
+
+#[test]
+fn world_skill_level_unlocks_horse_feature_50_teleport_objectives_and_default_vehicle_equip()
+-> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+
+    // 1) Upgrading Riding Skill Tree node 1001 to level 1 satisfies GES_WorldSkillNodeLevel
+    // level-row ID 10011, unlocking Feature 50 (ClientSystemType=4, horse mount) live.
+    env.game.db()?.execute(
+        "DELETE FROM qy_unlock WHERE role=?1 AND kind='feature' AND id=50",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM qy_world_skill_node WHERE role=?1 AND node=1001",
+        [role],
+    )?;
+    let before = env.reply("CS_UNLOCK_DATA_GET", json!({}), "SC_UNLOCK_DATA_GET")?;
+    assert!(
+        !rows(&before, "unlock_feature_list")
+            .iter()
+            .any(|f| i(f, "feature_id") == 50),
+        "Feature 50 should be locked before node 1001 level 1"
+    );
+    env.game.admin_command("/give 22100001 5")?;
+    let upgrade_req = env.game.catalog().reply(
+        "CS_WORLD_SKILL_TREE_UPGRADE_NODE_REQ",
+        &json!({"tree_type": 2, "node_id": 1001}),
+    )?;
+    let upgrade_replies = env.game.process(upgrade_req, 123456789, 31214)?;
+    let mut pushed_feature_50 = false;
+    for e in &upgrade_replies {
+        if env.game.catalog().commands[&e.command()?].name == "SC_UNLOCK_FEATURE_UPDATE_NTF" {
+            let body = env
+                .game
+                .catalog()
+                .decode(env.game.catalog().command_type(e.command()?)?, &e.body)?;
+            if rows(&body, "unlock_feature_list")
+                .iter()
+                .any(|f| i(f, "feature_id") == 50)
+            {
+                pushed_feature_50 = true;
+            }
+        }
+    }
+    assert!(
+        pushed_feature_50,
+        "upgrading Riding Tree node 1001 to level 1 must immediately push Feature 50 unlock"
+    );
+
+    // 2) GES_TeleportPoint and GES_AccumulativedTeleportPoint honor unlocked teleports.
+    env.game.unlock("teleport", 11112401)?;
+    let newbie = env.reply(
+        "CS_NEWBIE_GET_DATA_REQUEST",
+        json!({}),
+        "SC_NEWBIE_GET_DATA_RESPONSE",
+    )?;
+    let n102 = rows(&newbie, "newbies")
+        .iter()
+        .find(|r| i(r, "newbie_id") == 102)
+        .context("newbie 102 missing")?;
+    assert_eq!(n102["is_finish"], true);
+
+    // 3) Owning a vehicle without prior manual selection defaults equipped to first owned vehicle+skin,
+    // while explicit CS_VEHICLE_CHANGE_REQ(0, 0) unequips it cleanly.
+    env.game.admin_command("/give 22300001 1")?;
+    let vdata = env.reply("CS_VEHICLE_DATA_REQ", json!({}), "SC_VEHICLE_DATA_RSP")?;
+    assert_eq!(i(&vdata, "result"), 0);
+    assert_eq!(i(&vdata["equipped"], "id"), 1001);
+    assert_eq!(i(&vdata["equipped"], "skin_id"), 201001001);
+
+    let unequip = env.reply(
+        "CS_VEHICLE_CHANGE_REQ",
+        json!({"uid": 0, "skin_id": 0}),
+        "SC_VEHICLE_CHANGE_RSP",
+    )?;
+    assert_eq!(i(&unequip, "result"), 0);
+    let after_unequip = env.reply("CS_VEHICLE_DATA_REQ", json!({}), "SC_VEHICLE_DATA_RSP")?;
+    assert_eq!(i(&after_unequip["equipped"], "uid"), 0);
+    Ok(())
+}
+
+#[test]
+fn remaining_objectives_signin_holdlimit_clamp_and_level_letters_work() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+
+    // 1) Sign-in Day 2 (character 11051008 -> awaken 11801008) succeeds cleanly even when
+    // 11801008 is already at HoldLimit (999) from /give all, instead of soft-locking Days 2..10.
+    env.game.admin_command("/give 11051008 1")?;
+    env.game.admin_command("/give 11801008 999")?;
+    let today = super::gacha::day(
+        crate::now() as i64,
+        i(env.game.content.domain("events_policy"), "reset_offset_minutes"),
+    );
+    env.game.db()?.execute(
+        "INSERT INTO local_feature_setting(name,value) VALUES(?1,?2) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+        params![
+            format!("signin_attendance_{role}_1001"),
+            serde_json::to_vec(&json!({"days": 2, "date": today}))?
+        ],
+    )?;
+    let claimed = env.reply(
+        "CS_SIGNIN_ACTIVITY_REWARD",
+        json!({"activity_id": 1001}),
+        "SC_SIGNIN_ACTIVITY_REWARD",
+    )?;
+    assert_eq!(i(&claimed, "result"), 0);
+    assert_eq!(i(&claimed, "day"), 2);
+
+    // 2) Event 6 welcome letter 31150001 (level >= 1) delivers automatically, while level-90
+    // unreleased letter 31150002 stays gated.
+    let letters = env.reply("CS_LETTER_ALL_REQ", json!({}), "SC_LETTER_ALL_RSP")?;
+    assert_eq!(i(&letters, "result"), 0);
+    let letter_ids: Vec<i64> = rows(&letters, "letter_datas")
+        .iter()
+        .map(|l| i(l, "id"))
+        .collect();
+    assert!(letter_ids.contains(&31150001), "level-1 welcome letter must deliver");
+    assert!(!letter_ids.contains(&31150002), "level-90 letter must stay gated");
+
+    // 3) Newly wired GlobalEventSub evaluators advance Phase Plan / Achievement / Activity tasks:
+    // - GES_UnlockSubRegionTeleportPoint (20401: 4 teleports in 100001004*)
+    for tp in [11412401, 11412403, 11422401, 11422402] {
+        env.game.unlock("teleport", tp)?;
+    }
+    // - GES_FinishTaskTagCount (20102: tag 12 -> 1 POI quest)
+    let tag12_task = env
+        .game
+        .content
+        .table("catalog", "p_taskslist_poiquest")
+        .iter()
+        .find(|t| super::economy::numbers(t, "tag").contains(&12))
+        .map(|t| i(t, "ID"))
+        .context("tag-12 POI quest missing")?;
+    env.game.db()?.execute(
+        "INSERT OR REPLACE INTO offline_quest VALUES(?1,2,?2,0,1,1)",
+        params![role, tag12_task],
+    )?;
+    // - GES_AddItemShowType (50119: ShowType 34 vehicle skin -> 1)
+    env.game.admin_command("/give 22300001 1")?;
+    // - GES_InteriorCollectFurniture (30311: >= 1 furniture)
+    let furn_item = env
+        .game
+        .content
+        .table("catalog", "p_itemtable")
+        .iter()
+        .find(|r| i(r, "UseType") == env.game.effect("ConvertFurniture"))
+        .map(|r| i(r, "ID"))
+        .context("furniture item missing")?;
+    env.game.admin_command(&format!("/give {furn_item} 1"))?;
+    // - GES_StaminaCost (11204: 240 stamina spent)
+    env.game.db()?.execute(
+        "INSERT INTO local_feature_setting(name,value) VALUES(?1,?2) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+        params![format!("stamina_spent_{role}"), b"240".to_vec()],
+    )?;
+    let ach = env.reply("CS_ACHIEVEMENT_QUERY", json!({}), "SC_ACHIEVEMENT_QUERY")?;
+    assert_eq!(i(&ach, "result"), 0);
+    let ach_list = rows(&ach["data"], "achievement_list");
+    for expected_done in [20401, 20102, 50119, 30311] {
+        let row = ach_list
+            .iter()
+            .find(|a| i(a, "achievement_id") == expected_done)
+            .with_context(|| format!("achievement {expected_done} missing"))?;
+        assert!(
+            i(row, "finish_time") > 0,
+            "achievement {expected_done} must complete: {row}"
+        );
+    }
+    let act = env.reply(
+        "CS_TASK_ACTIVITY_DATA_REQ",
+        json!({"activity_id": 1002}),
+        "SC_TASK_ACTIVITY_DATA_RSP",
+    )?;
+    if i(&act, "result") == 0
+        && let Some(t11204) = rows(&act, "activity_data")
+            .iter()
+            .find(|t| i(t, "activity_task_id") == 11204)
+    {
+        assert_eq!(t11204["is_finished"], true);
+    }
     Ok(())
 }
 

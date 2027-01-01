@@ -2,7 +2,7 @@ use super::economy::{check, numbers};
 use super::*;
 use rusqlite::params;
 impl Game {
-    fn graphic_condition(&self, id: i64) -> Result<bool> {
+    pub(super) fn graphic_condition(&self, id: i64) -> Result<bool> {
         if id == 0 || self.has_unlock("condition", id)? {
             return Ok(true);
         }

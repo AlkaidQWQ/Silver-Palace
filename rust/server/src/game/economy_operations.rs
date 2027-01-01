@@ -1,4 +1,5 @@
 use super::economy::{RuleViolation, check, numbers};
+use super::progression::reward_pairs;
 use super::*;
 use rusqlite::params;
 
@@ -442,6 +443,7 @@ if excess==0{continue}
             }
             "CS_COMPOSE_EXECUTE" => self.compose(r)?,
             "CS_ITEM_USE_COUNT" => self.use_item(r)?,
+            "CS_DECOMPOSE_ITEM" => self.decompose_items(r)?,
             "CS_PLAYER_LEVEL_REWARD_DATA_REQ" => {
                 let mut nodes = Vec::new();
                 for row in self.content.table("economy", "p_teamleveltable") {
@@ -495,5 +497,60 @@ if excess==0{continue}
             _ => return Ok(None),
         };
         Ok(Some(output))
+    }
+    fn decompose_items(&self, r: &Value) -> Result<Vec<Envelope>> {
+        let items = rows(r, "items");
+        let result = self.economic_tx(|| {
+            check(
+                (1..=64).contains(&items.len())
+                    && items
+                        .iter()
+                        .map(|row| i(row, "item_id"))
+                        .collect::<HashSet<_>>()
+                        .len()
+                        == items.len(),
+                "Item decomposition request invalid",
+            )?;
+            let mut costs = Vec::new();
+            let mut rewards = std::collections::BTreeMap::<i64, i64>::new();
+            for row in items {
+                let item_id = i(row, "item_id");
+                let count = i(row, "count");
+                check(
+                    item_id > 0 && (1..=100_000).contains(&count),
+                    "Item decomposition quantity out of range",
+                )?;
+                let def = self
+                    .content
+                    .row("economy", "p_decomposeitemtable", item_id)
+                    .ok_or_else(|| RuleViolation("Item cannot be decomposed".into()))?;
+                for (reward_id, unit) in reward_pairs(def, "Items")? {
+                    let gained = unit
+                        .checked_mul(count)
+                        .context("Decompose reward multiplication overflow")?;
+                    let slot = rewards.entry(reward_id).or_insert(0);
+                    *slot = slot
+                        .checked_add(gained)
+                        .context("Decompose reward sum overflow")?;
+                }
+                costs.push((item_id, count));
+            }
+            let reward_vec: Vec<(i64, i64)> = rewards.into_iter().collect();
+            let reason = self
+                .content
+                .enum_value("EnmItemReason", "ENM_ITEM_CHANGE_DECOMPOSE_ITEMS")?;
+            let changes = self.exchange(&costs, &reward_vec, "item-decompose", reason)?;
+            let reward_items: Vec<Value> = reward_vec
+                .iter()
+                .map(|(item_id, count)| json!({"item_id": item_id, "count": count}))
+                .collect();
+            let mut out = vec![self.r(
+                "SC_DECOMPOSE_ITEM",
+                json!({"result": 0, "reward_items": reward_items}),
+            )?];
+            out.extend(changes);
+            Ok(out)
+        });
+        self.economic_result(result, "SC_DECOMPOSE_ITEM", json!({}))
     }
 }

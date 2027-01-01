@@ -91,43 +91,49 @@ impl Game {
                         );
                 let mut v = json!({"ret":self.invalid()?,"battle_type":identity.kind,"battle_field_id":identity.field});
                 if valid {
-                    if i(r, "blackboard_group") != 0 {
-                        v["ret"] = json!(self.catalog().code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?);
-                    } else {
-                        if !self.battles.encounters.contains_key(&identity) {
-                            if self.battles.encounters.len() >= 16
-                                && let Some(oldest) = self
-                                    .battles
-                                    .encounters
-                                    .iter()
-                                    .min_by_key(|(_, (uid, _))| *uid)
-                                    .map(|(k, _)| k.clone())
-                            {
-                                self.battles.encounters.remove(&oldest);
-                            }
-                            let mut bytes = [0; 4];
-                            getrandom::fill(&mut bytes)
-                                .map_err(|e| anyhow::anyhow!("Battle entropy failed: {e}"))?;
-                            let seed =
-                                (u32::from_le_bytes(bytes) % (i32::MAX as u32 - 1) + 1) as i32;
-                            let uid = self.battles.next.max(1);
-                            self.battles.next =
-                                uid.checked_add(1).context("Battle session UID overflow")?;
-                            self.battles
+                    let bb_group = i(r, "blackboard_group");
+                    if !self.battles.encounters.contains_key(&identity) {
+                        if self.battles.encounters.len() >= 16
+                            && let Some(oldest) = self
+                                .battles
                                 .encounters
-                                .insert(identity.clone(), (uid, seed));
-                            tracing::info!(
-                                event = "BATTLE_REGISTERED",
-                                battle_uid = uid,
-                                field = identity.field,
-                                play = identity.play
-                            );
+                                .iter()
+                                .min_by_key(|(_, (uid, _))| *uid)
+                                .map(|(k, _)| k.clone())
+                        {
+                            self.battles.encounters.remove(&oldest);
                         }
-                        let (uid, seed) = self.battles.encounters[&identity];
-                        v["ret"] = json!(0);
-                        v["battle_uid"] = json!(uid);
-                        v["random_seed"] = json!(seed);
-                        v["blackboard_group"] = json!(0);
+                        let mut bytes = [0; 4];
+                        getrandom::fill(&mut bytes)
+                            .map_err(|e| anyhow::anyhow!("Battle entropy failed: {e}"))?;
+                        let seed =
+                            (u32::from_le_bytes(bytes) % (i32::MAX as u32 - 1) + 1) as i32;
+                        let uid = self.battles.next.max(1);
+                        self.battles.next =
+                            uid.checked_add(1).context("Battle session UID overflow")?;
+                        self.battles
+                            .encounters
+                            .insert(identity.clone(), (uid, seed));
+                        tracing::info!(
+                            event = "BATTLE_REGISTERED",
+                            battle_uid = uid,
+                            field = identity.field,
+                            play = identity.play
+                        );
+                    }
+                    let (uid, seed) = self.battles.encounters[&identity];
+                    v["ret"] = json!(0);
+                    v["battle_uid"] = json!(uid);
+                    v["random_seed"] = json!(seed);
+                    v["blackboard_group"] = json!(bb_group);
+                    if bb_group > 0 {
+                        let chars = self.feature_json_vec(&format!(
+                            "blackboard_{}_{bb_group}",
+                            self.role()?
+                        ))?;
+                        if !chars.is_empty() {
+                            v["blackboard_chars"] = json!(chars);
+                        }
                     }
                 }
                 vec![self.r("SC_ENTER_BATTLE", v)?]

@@ -34,6 +34,38 @@ impl Game {
         );
         Ok(uid)
     }
+    fn display_character_ids(&self) -> Result<Vec<i64>> {
+        let b = self.feature_bytes(&format!("profile_{}_display_chars", self.role()?))?;
+        if b.is_empty() {
+            return Ok(vec![]);
+        }
+        let parsed: Value = serde_json::from_slice(&b)?;
+        Ok(parsed
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_i64).collect())
+            .unwrap_or_default())
+    }
+    fn display_character_briefs(&self, ids: &[i64]) -> Result<Vec<Value>> {
+        let owned = self.characters()?;
+        let mut out = Vec::new();
+        for &inst_id in ids {
+            if let Some(c) = owned.iter().find(|c| i(c, "inst_id") == inst_id) {
+                let constellation: i64 = self.db()?.query_row(
+                    "SELECT COUNT(*) FROM qy_constellation WHERE instance=?1",
+                    [inst_id],
+                    |r| r.get(0),
+                )?;
+                out.push(json!({
+                    "inst_id": inst_id,
+                    "character_id": i(c, "character_id"),
+                    "level": i(c, "level"),
+                    "constellation": constellation,
+                    "skin_id": i(c, "skin_id")
+                }));
+            }
+        }
+        Ok(out)
+    }
     pub(super) fn profile_data(&self, full: bool) -> Result<Value> {
         let p = query(
             self.db()?,
@@ -42,7 +74,7 @@ impl Game {
         )?
         .remove(0);
         let level = self.level()?;
-        let mut v = json!({"uid":self.role()?,"name":p["name"],"gender":self.content.enum_value("EnmGender","ENM_GENDER_MALE")?,"platform_data":{},"level":i(&level,"team_level"),"world_level":i(&level,"world_level_max")});
+        let mut v = json!({"uid":self.role()?,"name":p["name"],"gender":self.content.enum_value("EnmGender",self.protagonist()?.2)?,"platform_data":{},"level":i(&level,"team_level"),"world_level":i(&level,"world_level_max")});
         for (kind, _, _) in COSMETICS {
             let b = self.feature_bytes(&format!("profile_{}_{kind}", self.role()?))?;
             if b.is_empty() {
@@ -63,6 +95,10 @@ impl Game {
         let intro = self.feature_bytes(&format!("profile_{}_introduction", self.role()?))?;
         if !intro.is_empty() {
             v["introduction"] = json!(intro);
+        }
+        let display_ids = self.display_character_ids()?;
+        if !display_ids.is_empty() {
+            v["display_character_list"] = json!(self.display_character_briefs(&display_ids)?);
         }
         if full {
             v["character_unlock_count"] = json!(self.characters()?.len());
@@ -87,6 +123,98 @@ impl Game {
         "CS_PROFILE_FULL_DATA_REQ"=>{let mut v=json!({"result":0,"profile_data":self.profile_data(true)?});for (kind,_,field) in COSMETICS{v[field]=json!(self.unlocks(kind)?);}vec![self.r("SC_PROFILE_FULL_DATA_RSP",v)?]},
         "CS_PROFILE_CHANGE_HEAD_ICON_REQ"|"CS_PROFILE_CHANGE_HEAD_FRAME_REQ"|"CS_PROFILE_CHANGE_TITLE_REQ"|"CS_PROFILE_CHANGE_DECORATION_REQ"=>{let (kind,table,_)=match name{"CS_PROFILE_CHANGE_HEAD_ICON_REQ"=>COSMETICS[0],"CS_PROFILE_CHANGE_HEAD_FRAME_REQ"=>COSMETICS[1],"CS_PROFILE_CHANGE_TITLE_REQ"=>COSMETICS[2],_=>COSMETICS[3]};let field=format!("{kind}_id");let id=i(r,&field);let valid=id==0||self.content.row("collectibles",table,id).is_some()&&self.has_unlock(kind,id)?;if valid{self.set_feature_bytes(&format!("profile_{role}_{kind}"),id.to_string().as_bytes())?;}vec![self.r(&name.replacen("CS_","SC_",1).replace("_REQ","_RSP"),json!({"result":if valid{0}else{self.invalid()?},field:id}))?]},
         "CS_PROFILE_INTRODUCTION_REQ"=>{let text=blob(&r["introduction"])?;let valid=text.len()<=500;if valid{self.set_feature_bytes(&format!("profile_{role}_introduction"),&text)?;}vec![self.r("SC_PROFILE_INTRODUCTION_RSP",json!({"result":if valid{0}else{self.invalid()?},"introduction":if valid{text}else{vec![]}}))?]},
+        "CS_PROFILE_CHANGE_DISPLAY_CHARACTERS_REQ"=>{
+            let ids = super::economy::numbers(r, "display_character_id_list");
+            let owned = self.characters()?;
+            let unique: HashSet<i64> = ids.iter().copied().collect();
+            let valid = ids.len() <= 8
+                && unique.len() == ids.len()
+                && ids.iter().all(|id| owned.iter().any(|c| i(c, "inst_id") == *id));
+            let briefs = if valid {
+                self.set_feature_bytes(
+                    &format!("profile_{role}_display_chars"),
+                    &serde_json::to_vec(&ids)?,
+                )?;
+                self.display_character_briefs(&ids)?
+            } else {
+                vec![]
+            };
+            vec![self.r(
+                "SC_PROFILE_CHANGE_DISPLAY_CHARACTERS_RSP",
+                json!({"result": if valid { 0 } else { self.invalid()? }, "display_character_list": briefs}),
+            )?]
+        }
+        "CS_PROFILE_QUERY_DISPLAY_CHARACTERS_REQ"=>{
+            let uid = i(r, "uid");
+            let req_ids = super::economy::numbers(r, "display_character_id_list");
+            let valid = uid == role && req_ids.len() <= 16;
+            let mut results = Vec::new();
+            if valid {
+                let target_ids = if req_ids.is_empty() {
+                    self.display_character_ids()?
+                } else {
+                    req_ids
+                };
+                let owned = self.characters()?;
+                let equips = self.instances(true)?;
+                let motives = self.instances(false)?;
+                for inst_id in target_ids {
+                    if let Some(c) = owned.iter().find(|c| i(c, "inst_id") == inst_id) {
+                        let nodes = query(
+                            self.db()?,
+                            "SELECT node AS node_id,level FROM qy_talent WHERE instance=?1 ORDER BY node",
+                            [inst_id],
+                        )?;
+                        let equip_list: Vec<Value> = equips
+                            .iter()
+                            .filter(|e| i(e, "owner_uid") == inst_id)
+                            .cloned()
+                            .collect();
+                        let motive = motives
+                            .iter()
+                            .find(|m| i(m, "motive_uniq_id") == i(c, "motive_uniq_id"))
+                            .cloned();
+                        let mut data = json!({
+                            "character_data": c,
+                            "talent_data": {"inst_id": inst_id, "nodes": nodes},
+                            "equip_data_list": equip_list,
+                            "constellation_data": self.constellation_data(c)?
+                        });
+                        if let Some(m) = motive {
+                            data["motive_data"] = m;
+                        }
+                        results.push(json!({"result": 0, "display_character_data": data}));
+                    } else {
+                        results.push(json!({"result": self.invalid()?}));
+                    }
+                }
+            }
+            vec![self.r(
+                "SC_PROFILE_QUERY_DISPLAY_CHARACTERS_RSP",
+                json!({"result": if valid { 0 } else { self.invalid()? }, "uid": uid, "query_result_list": results}),
+            )?]
+        }
+        "CS_RENAME_ROLE"=>{
+            let raw = blob(&r["new_name"])?;
+            let valid = (1..=64).contains(&raw.len())
+                && !raw.contains(&0)
+                && std::str::from_utf8(&raw).is_ok_and(|s| !s.trim().is_empty());
+            if valid {
+                self.db()?.execute(
+                    "UPDATE qy_player SET name=?1 WHERE id=?2",
+                    params![&raw, role],
+                )?;
+            }
+            vec![self.r(
+                "SC_RENAME_ROLE",
+                json!({
+                    "result": if valid { 0 } else { self.invalid()? },
+                    "new_name": if valid { raw } else { vec![] },
+                    "name_code": 0,
+                    "next_rename_time": 0
+                }),
+            )?]
+        }
         "CS_URBAN_MEMORY_READ_BOOK_REQUEST"=>{let book=i(r,"book_item_id");let item=self.content.row("collectibles","c_collectionbookcontenttable",book).map_or(book,|r|i(r,"ItemID"));let readable=self.content.table("collectibles","c_collectionbookcontenttable").iter().any(|r|i(r,"ItemID")==item)||self.content.item(item).is_some_and(|d|i(d,"ShowType")==21);let valid=readable&&self.stack(item)?>0;if valid{self.db()?.execute("INSERT OR IGNORE INTO qy_book_read VALUES(?1,?2)",params![role,item])?;}vec![self.r("SC_URBAN_MEMORY_READ_BOOK_RESPONSE",json!({"result":if valid{0}else{self.invalid()?},"book_item_id":book}))?]},
         "CS_CHARACTER_CHANGE_SKIN_REQ"=>{let uid=i(r,"inst_id");let mut selected=i(r,"skin_id");let chars=self.characters()?;let c=chars.iter().find(|c|i(c,"inst_id")==uid);let default=c.is_some_and(|c|selected==0||self.content.row("catalog","p_charactertable",i(c,"character_id")).is_some_and(|d|i(d,"DefaultSkinID")==selected));let unlocked=c.is_some_and(|c|self.content.row("collectibles","p_characterskintable",selected).is_some_and(|r|i(r,"CharacterID")==i(c,"character_id")))&&self.has_unlock("character_skin",selected)?;
             if c.is_some()&&(default||unlocked){if default{selected=0;}self.db()?.execute("INSERT INTO qy_character_skin VALUES(?1,?2) ON CONFLICT(instance) DO UPDATE SET skin=excluded.skin",params![uid,selected])?;let mut out=vec![self.r("SC_CHARACTER_CHANGE_SKIN_RSP",json!({"result":0,"inst_id":uid,"skin_id":selected}))?];out.extend(self.character_changes(&[uid])?);out}else{vec![self.r("SC_CHARACTER_CHANGE_SKIN_RSP",json!({"result":self.invalid()?,"inst_id":uid,"skin_id":selected}))?]}},

@@ -118,9 +118,9 @@ impl Game {
         })
     }
     pub(super) fn deliver_letters(&self) -> Result<Vec<Envelope>> {
-        let received = query(
+        let existing = query(
             self.db()?,
-            "SELECT id FROM qy_letter WHERE role=?1 LIMIT 4097",
+            "SELECT id,data FROM qy_letter WHERE role=?1 LIMIT 4097",
             [self.role()?],
         )?;
         let tasks = query(
@@ -129,27 +129,79 @@ impl Game {
             [self.role()?],
         )?;
         ensure!(
-            received.len() <= 4096 && tasks.len() <= 2048,
+            existing.len() <= 4096 && tasks.len() <= 2048,
             "Letter trigger state exceeds bound"
         );
+        let mut received: HashSet<i64> = existing.iter().map(|r| i(r, "id")).collect();
+        let replied_state = self.letter_state("REPLIED")?;
+        let mut replied: HashMap<i64, i64> = HashMap::new();
+        for row in &existing {
+            if let Ok(decoded) = self
+                .catalog()
+                .decode("msg.LetterData", &blob(&row["data"])?)
+                && i(&decoded, "state") == replied_state
+            {
+                replied.insert(i(row, "id"), i(&decoded, "option_id"));
+            }
+        }
+        let mut char_affinity: HashMap<i64, i64> = HashMap::new();
+        for row in query(
+            self.db()?,
+            "SELECT c.character,a.data FROM qy_affinity a JOIN qy_character c ON c.role=a.role AND c.instance=a.uid WHERE a.role=?1",
+            [self.role()?],
+        )? {
+            if let Ok(info) = self
+                .catalog()
+                .decode("msg.AffinityInfo", &blob(&row["data"])?)
+            {
+                let cid = i(&row, "character");
+                let lv = i(&info, "level");
+                let entry = char_affinity.entry(cid).or_insert(0);
+                *entry = (*entry).max(lv);
+            }
+        }
+        let team_level = i(&self.level()?, "team_level");
         let mut out = Vec::new();
         for d in rows(self.content.domain("quest_letters"), "letters")
             .iter()
-            .filter(|r| i(r, "Event") == 3 && i(r, "Delay") == 0)
+            .filter(|r| i(r, "Delay") == 0)
         {
-            let args = numbers(d, "TriggerIntArgs");
             let id = i(d, "ID");
-            if args.len() != 2
-                || !tasks
-                    .iter()
-                    .any(|r| i(r, "type") == args[0] && i(r, "task") == args[1])
-                || received.iter().any(|r| i(r, "id") == id)
-            {
+            if received.contains(&id) {
+                continue;
+            }
+            let event = i(d, "Event");
+            let args = numbers(d, "TriggerIntArgs");
+            let triggered = match event {
+                3 => {
+                    args.len() == 2
+                        && tasks
+                            .iter()
+                            .any(|r| i(r, "type") == args[0] && i(r, "task") == args[1])
+                }
+                4 => args.len() == 1 && tasks.iter().any(|r| i(r, "task") == args[0]),
+                5 => {
+                    args.len() == 2
+                        && char_affinity
+                            .get(&args[0])
+                            .is_some_and(|&lv| lv >= args[1])
+                }
+                6 => args.len() == 1 && args[0] > 0 && team_level >= args[0],
+                8 => {
+                    args.len() == 2
+                        && replied
+                            .get(&args[0])
+                            .is_some_and(|&opt| opt == args[1])
+                }
+                _ => false,
+            };
+            if !triggered {
                 continue;
             }
             let data =
                 json!({"id":id,"state":self.letter_state("UNREAD")?,"recv_time":crate::now()});
             self.save_letter(&data)?;
+            received.insert(id);
             out.push(self.r("SC_LETTER_RECV_NTF", json!({"letter_data":data}))?);
         }
         Ok(out)
@@ -300,6 +352,9 @@ impl Game {
                     code = e;
                     if code == 0 {
                         notifications.extend(changes);
+                        if name == "CS_LETTER_REPLY_REQ" {
+                            notifications.extend(self.deliver_letters()?);
+                        }
                     }
                 }
                 Err(e) if e.downcast_ref::<RuleViolation>().is_some() => {
