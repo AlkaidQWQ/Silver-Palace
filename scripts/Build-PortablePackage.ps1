@@ -5,6 +5,7 @@ param(
     [string]$KeyringPath = '',
     [string]$OutputDirectory = '',
     [string]$Generator = '',
+    [string]$IconsDir = '',
     [switch]$SkipRustBuild,
     [switch]$SkipBridgeBuild,
     [switch]$SkipZip,
@@ -192,7 +193,41 @@ try {
     New-Item -ItemType Directory -Path $licDir -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $stagingBridge 'licenses\MinHook.txt') -Destination $licDir -ErrorAction SilentlyContinue
 
-    # 5) config.json / server.json
+    # 5) GM console icon subset (referenced by gm_catalog.json) for offline /icons/ serving.
+    $iconsDir = $IconsDir
+    if ([string]::IsNullOrWhiteSpace($iconsDir)) {
+        foreach ($candidate in @(
+            (Join-Path (Split-Path -Parent $repo) 'SilverPalaceWiki\wiki\public\icons'),
+            (Join-Path $repo 'SilverPalaceWiki\wiki\public\icons')
+        )) {
+            if (Test-Path -LiteralPath $candidate -PathType Container) { $iconsDir = $candidate; break }
+        }
+    }
+    $catalogPath = Join-Path $repo 'server\content\gm_catalog.json'
+    $gmIconsCopied = $false
+    $gmIconCount = 0
+    if ((Test-Path -LiteralPath $catalogPath -PathType Leaf) -and (-not [string]::IsNullOrWhiteSpace($iconsDir)) -and (Test-Path -LiteralPath $iconsDir -PathType Container)) {
+        $catalogText = [System.IO.File]::ReadAllText($catalogPath)
+        $gmIconsRoot = Join-Path $OutputDirectory 'gm_icons'
+        foreach ($match in [regex]::Matches($catalogText, '"/icons/([^"]+)"')) {
+            $relative = $match.Groups[1].Value
+            $source = Join-Path $iconsDir ($relative -replace '/', '\')
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { continue }
+            $destination = Join-Path $gmIconsRoot ($relative -replace '/', '\')
+            New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+            Copy-Item -LiteralPath $source -Destination $destination -Force
+            $gmIconCount++
+        }
+        if ($gmIconCount -gt 0) {
+            $gmIconsCopied = $true
+            Write-Host "Copied $gmIconCount GM console icons into gm_icons/."
+        }
+    }
+    if (-not $gmIconsCopied) {
+        Write-Host 'GM console icons not copied (local wiki icons tree not found); the console will fall back to text placeholders.'
+    }
+
+    # 6) config.json / server.json
     if ([string]::IsNullOrWhiteSpace($GameDirectory)) {
         foreach ($candidate in @('G:\SilverPalaceGamesGlobal\Silver Palace', 'E:\SilverPalaceGamesGlobal\Silver Palace')) {
             if (Test-Path -LiteralPath (Join-Path $candidate 'SilverPalaceClient.exe') -PathType Leaf) {
@@ -239,6 +274,7 @@ try {
         http_port = 31280
         gate_port = 31214
     }
+    if ($gmIconsCopied) { $serverConfig['icons_directory'] = 'gm_icons' }
     Write-Utf8JsonFile -Path (Join-Path $OutputDirectory 'server.json') -Value $serverConfig
 
     # Restore preserved configs and save databases over freshly written defaults.
@@ -256,6 +292,16 @@ try {
                 Copy-Item -LiteralPath $stateItem.FullName -Destination (Join-Path $OutputDirectory 'server\state') -Recurse -Force
             }
             Write-Host 'Preserved existing server/state save databases.'
+        }
+        # Restored older server.json files may predate the GM console icon config.
+        $serverJsonPath = Join-Path $OutputDirectory 'server.json'
+        if ($gmIconsCopied -and (Test-Path -LiteralPath $serverJsonPath -PathType Leaf)) {
+            $serverJson = ConvertFrom-Json ([System.IO.File]::ReadAllText($serverJsonPath))
+            if (-not $serverJson.PSObject.Properties['icons_directory']) {
+                $serverJson | Add-Member -NotePropertyName icons_directory -NotePropertyValue 'gm_icons'
+                Write-Utf8JsonFile -Path $serverJsonPath -Value $serverJson
+                Write-Host 'Added icons_directory=gm_icons to the preserved server.json.'
+            }
         }
         Remove-Item -LiteralPath $preserveDir -Recurse -Force
     }
@@ -275,6 +321,9 @@ try {
    - 通过桥接注入启动游戏（默认 game-userdir 私有目录模式，不弹 UAC）。
 3. 也可以先单独双击 qyokala-server.exe 启动服务端（读取同目录 server.json，默认开启 HTTP 31280 和游戏网关 31214）。
    账号注册/管理页面：http://127.0.0.1:31280/login
+   GM 管理后台：http://127.0.0.1:31280/gm
+   （中英双语，免登录，自动识别游戏内在线账号；可在网页上一键发放角色/心相/启示/器物/道具、设置角色等级·天赋·命座、
+   心相精炼与突破、启示精炼与结局效果、整套器物发放、按名称或 ID 搜索道具。若修改了 http_port，网址端口请同步更换。）
 
 二、修改路径：只改 config.json
 ------------------------------

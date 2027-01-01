@@ -276,9 +276,10 @@ fn refresh_installed_content_drops_removed_archives_and_updates_the_report() -> 
         }))?,
     )?;
 
-    let (kept_count, refreshed, dropped) = refresh_installed_content(&install, &bridge)?;
+    let (kept_count, refreshed, added, dropped) = refresh_installed_content(&install, &bridge)?;
     assert_eq!(kept_count, 1);
     assert_eq!(dropped, 1);
+    assert_eq!(added, 0);
     assert_eq!(refreshed, 1, "a changed archive must be rehashed");
 
     let text = fs::read_to_string(&manifest)?;
@@ -304,5 +305,29 @@ fn refresh_installed_content_drops_removed_archives_and_updates_the_report() -> 
     assert_eq!(updated["archives"], 1);
     assert_eq!(updated["source_files"].as_array().map(Vec::len), Some(1));
     assert_eq!(updated["source_files"][0]["sha256"], hash(&kept)?);
+
+    // A newly downloaded archive with a zero GUID is added without a keyring.
+    let added_path = install.join("SilverPalace/Content/Paks/pakchunk2-New-WindowsClient.pak");
+    let mut pak = vec![0u8; 300];
+    pak[79..95].copy_from_slice(&[0u8; 16]);
+    pak[96..100].copy_from_slice(&0x5a6f12e1u32.to_le_bytes());
+    pak[100..104].copy_from_slice(&11u32.to_le_bytes());
+    fs::write(&added_path, &pak)?;
+    let (kept_count, refreshed, added, dropped) = refresh_installed_content(&install, &bridge)?;
+    assert_eq!((kept_count, refreshed, added, dropped), (1, 0, 1, 0));
+    let text = fs::read_to_string(&manifest)?;
+    assert!(text.contains("pakchunk2-New-WindowsClient.pak"));
+    let updated: serde_json::Value = serde_json::from_slice(&fs::read(&report)?)?;
+    assert_eq!(updated["archives"], 2);
+
+    // An unknown dynamic GUID fails instead of publishing an unmountable manifest.
+    let mut encrypted = pak.clone();
+    encrypted[79..95].copy_from_slice(&(1u8..=16).collect::<Vec<_>>());
+    let encrypted_path =
+        install.join("SilverPalace/Content/Paks/pakchunk3-Encrypted-WindowsClient.pak");
+    fs::write(&encrypted_path, &encrypted)?;
+    let before = fs::read(&manifest)?;
+    assert!(refresh_installed_content(&install, &bridge).is_err());
+    assert_eq!(fs::read(&manifest)?, before);
     Ok(())
 }

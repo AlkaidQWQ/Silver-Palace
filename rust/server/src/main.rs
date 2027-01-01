@@ -191,15 +191,22 @@ fn resolve_options(cli: CliOptions, exe_dir: Option<&Path>) -> Result<ResolvedOp
     })
 }
 
-/// The GM console serves game icons from a local Silver Palace wiki checkout.
-/// Without an explicit directory, probe the conventional sibling location.
+/// The GM console serves game icons from a local Silver Palace wiki checkout
+/// or a portable-package `gm_icons` folder. Probe, in order: the package's
+/// bundled icons beside the executable, then wiki checkouts near the working
+/// directory and its ancestors.
 fn auto_discover_icons_root() -> Option<PathBuf> {
     let mut candidates = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        if let Some(parent) = cwd.parent() {
-            candidates.push(parent.join("SilverPalaceWiki/wiki/public/icons"));
-        }
-        candidates.push(cwd.join("SilverPalaceWiki/wiki/public/icons"));
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        candidates.push(exe_dir.join("gm_icons"));
+    }
+    let mut cursor = std::env::current_dir().ok();
+    for _ in 0..6 {
+        let Some(dir) = cursor else { break };
+        candidates.push(dir.join("SilverPalaceWiki/wiki/public/icons"));
+        cursor = dir.parent().map(Path::to_path_buf);
     }
     candidates.into_iter().find(|path| path.is_dir())
 }

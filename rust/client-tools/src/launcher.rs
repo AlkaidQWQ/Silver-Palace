@@ -3,7 +3,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -386,6 +386,95 @@ fn file_stamp(path: &Path) -> Result<(u64, u64)> {
     Ok((metadata.len(), time))
 }
 
+fn installed_archive_paths(install: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let mut rows = Vec::new();
+    let mut pending = Vec::new();
+    for relative_root in [
+        "SilverPalace/Content/Paks",
+        "SilverPalace/Saved/Paks",
+        "SilverPalace/Saved/PersistentDownloadDir/Paks",
+    ] {
+        let root = install.join(relative_root);
+        if root.is_dir() {
+            pending.push((root, 0usize));
+        }
+    }
+    let mut paths = Vec::new();
+    while let Some((directory, depth)) = pending.pop() {
+        ensure!(depth <= 32, "归档目录层级超过上限");
+        for entry in fs::read_dir(directory)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                pending.push((path, depth + 1));
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("pak"))
+            {
+                paths.push(path);
+            }
+        }
+    }
+    paths.sort_by(|a, b| {
+        crate::natural_path(&a.to_string_lossy(), &b.to_string_lossy()).then_with(|| a.cmp(b))
+    });
+    for path in paths {
+        let relative = path
+            .strip_prefix(install)?
+            .to_string_lossy()
+            .replace('\\', "/");
+        rows.push((relative, path));
+    }
+    Ok(rows)
+}
+
+fn read_archive_key_guid(path: &Path) -> Result<String> {
+    let size = fs::metadata(path)?.len();
+    ensure!(size >= 221, "归档过小，缺少 PAK 页脚");
+    let mut file = fs::File::open(path)?;
+    file.seek(SeekFrom::End(-221))?;
+    let mut footer = [0u8; 221];
+    file.read_exact(&mut footer)?;
+    let magic = u32::from_le_bytes(footer[17..21].try_into().unwrap());
+    let version = u32::from_le_bytes(footer[21..25].try_into().unwrap());
+    ensure!(
+        magic == 0x5a6f12e1 && version == 11,
+        "不支持的 PAK 页脚格式: {}",
+        path.display()
+    );
+    let mut words = String::new();
+    for chunk in footer[..16].chunks_exact(4) {
+        words.push_str(&format!(
+            "{:08X}",
+            u32::from_le_bytes(chunk.try_into().unwrap())
+        ));
+    }
+    Ok(words)
+}
+
+fn known_resource_guids(bridge_dir: &Path) -> Result<std::collections::HashSet<String>> {
+    let keys_file = bridge_dir.join("Qyokala.ResourceKeys.tsv");
+    let mut known = std::collections::HashSet::new();
+    if !keys_file.is_file() {
+        return Ok(known);
+    }
+    let text = fs::read_to_string(&keys_file).with_context(|| {
+        format!(
+            "无法读取资源密钥文件 / Cannot read resource keys: {}",
+            keys_file.display()
+        )
+    })?;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(guid) = line.split('\t').next() {
+            known.insert(guid.to_ascii_uppercase());
+        }
+    }
+    Ok(known)
+}
+
 pub fn check_manifest_freshness(install: &Path, bridge_dir: &Path) -> Result<Freshness> {
     let manifest = bridge_dir.join("Qyokala.InstalledContent.tsv");
     if !manifest.is_file() || count_manifest_rows(&manifest) == 0 {
@@ -414,7 +503,9 @@ pub fn check_manifest_freshness(install: &Path, bridge_dir: &Path) -> Result<Fre
     if count_manifest_rows(&manifest) != report.archives {
         return Ok(Freshness::Stale("清单行数与准备报告不一致".into()));
     }
+    let mut reported = std::collections::HashSet::new();
     for entry in &report.source_files {
+        reported.insert(entry.relative.replace('\\', "/").to_ascii_lowercase());
         let path = install.join(entry.relative.replace('/', "\\"));
         let Ok((size, time)) = file_stamp(&path) else {
             return Ok(Freshness::Stale(format!("归档缺失: {}", entry.relative)));
@@ -424,6 +515,11 @@ pub fn check_manifest_freshness(install: &Path, bridge_dir: &Path) -> Result<Fre
                 "归档大小或修改时间已变化: {}",
                 entry.relative
             )));
+        }
+    }
+    for (relative, _) in installed_archive_paths(install)? {
+        if !reported.contains(&relative.to_ascii_lowercase()) {
+            return Ok(Freshness::Stale(format!("发现未登记的新归档: {relative}")));
         }
     }
     Ok(Freshness::Fresh)
@@ -436,7 +532,7 @@ pub fn check_manifest_freshness(install: &Path, bridge_dir: &Path) -> Result<Fre
 pub fn refresh_installed_content(
     install: &Path,
     bridge_dir: &Path,
-) -> Result<(usize, usize, usize)> {
+) -> Result<(usize, usize, usize, usize)> {
     let manifest = bridge_dir.join("Qyokala.InstalledContent.tsv");
     let report_path = bridge_dir.join("Qyokala.ResourcePreparation.json");
     let text = fs::read_to_string(&manifest).with_context(|| {
@@ -450,7 +546,8 @@ pub fn refresh_installed_content(
          # Refreshed against the current install: size, SHA-256 and last-write time per archive.\n",
     );
     let mut files = Vec::new();
-    let (mut kept, mut refreshed, mut dropped) = (0usize, 0usize, 0usize);
+    let mut seen = std::collections::HashSet::new();
+    let (mut kept, mut refreshed, mut added, mut dropped) = (0usize, 0usize, 0usize, 0usize);
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -477,6 +574,7 @@ pub fn refresh_installed_content(
             refreshed += 1;
             crate::hash(&path)?.to_ascii_lowercase()
         };
+        seen.insert(relative.replace('\\', "/").to_ascii_lowercase());
         kept += 1;
         body.push_str(&format!("{relative}\t{size}\t{hash}\t{time}\n"));
         files.push(serde_json::json!({
@@ -486,21 +584,48 @@ pub fn refresh_installed_content(
             "sha256": hash,
         }));
     }
+    let known_guids = known_resource_guids(bridge_dir)?;
+    for (relative, path) in installed_archive_paths(install)? {
+        if seen.contains(&relative.to_ascii_lowercase()) {
+            continue;
+        }
+        let (size, time) = file_stamp(&path)?;
+        ensure!(
+            (221..=crate::MAX_PAK).contains(&size),
+            "归档大小超出范围: {relative}"
+        );
+        let guid = read_archive_key_guid(&path)?;
+        if guid.chars().any(|c| c != '0') && !known_guids.contains(&guid) {
+            bail!(
+                "发现新的加密归档但缺少资源密钥：{relative}。请在 config.json 的 keyring_path 中配置私有密钥 catalog JSON，然后重试或运行 QyokalaLauncher.exe prepare --resources。"
+            );
+        }
+        let hash = crate::hash(&path)?.to_ascii_lowercase();
+        seen.insert(relative.to_ascii_lowercase());
+        added += 1;
+        body.push_str(&format!("{relative}\t{size}\t{hash}\t{time}\n"));
+        files.push(serde_json::json!({
+            "relative": relative,
+            "size": size,
+            "last_write_filetime": time,
+            "sha256": hash,
+        }));
+    }
     ensure!(
-        kept > 0,
+        kept + added > 0,
         "内容清单没有可用归档 / Manifest has no usable archive"
     );
     crate::atomic_write(&manifest, &body)?;
     if report_path.is_file() {
         let mut report = read_json_file::<serde_json::Value>(&report_path)?;
-        report["archives"] = serde_json::json!(kept);
+        report["archives"] = serde_json::json!(kept + added);
         report["source_files"] = serde_json::Value::Array(files);
         crate::atomic_write(
             &report_path,
             &(serde_json::to_string_pretty(&report)? + "\n"),
         )?;
     }
-    Ok((kept, refreshed, dropped))
+    Ok((kept, refreshed, added, dropped))
 }
 
 pub fn prepare_installed(install: &Path, bridge_dir: &Path, check_only: bool) -> Result<usize> {
@@ -710,10 +835,10 @@ pub fn ensure_content_prepared(paths: &RuntimePaths, config: &LauncherConfig) ->
             // The official launcher removes patch archives, which leaves the
             // prepared manifest stale. Refresh it and the preparation report
             // from the current install before asking for a private keyring.
-            let (kept, refreshed, dropped) =
+            let (kept, refreshed, added, dropped) =
                 refresh_installed_content(&paths.game_root, &paths.bridge_dir)?;
             println!(
-                "已按当前安装刷新内容清单 / Refreshed installed content: kept {kept}, rehashed {refreshed}, dropped {dropped}."
+                "已按当前安装刷新内容清单 / Refreshed installed content: kept {kept}, added {added}, rehashed {refreshed}, dropped {dropped}."
             );
             if matches!(
                 check_manifest_freshness(&paths.game_root, &paths.bridge_dir)?,
