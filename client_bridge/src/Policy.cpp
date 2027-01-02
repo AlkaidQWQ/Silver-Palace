@@ -17,17 +17,19 @@ void SetDisplayVersion(std::wstring_view value) noexcept {
     g_display_version = value.size() > kMaxDisplayVersion ? std::wstring{} : std::wstring(value);
 }
 const wchar_t* IniOverride(std::wstring_view file, std::wstring_view section, std::wstring_view key, std::int32_t directory) noexcept {
-    if (directory != 3) return nullptr;
-    if (Equal(file, L"BaseVersion.ini") && Equal(section, L"ClientVersion") && (Equal(key, L"IsHotUpdate") || Equal(key, L"IsAuth"))) return L"False";
-    if (Equal(file, L"WindowsLauncher.ini") && Equal(section, L"Control") && Equal(key, L"Enable")) return L"False";
     // Login-screen build label: both Config/Version.ini (USPVersionConfigManager
-    // "ClientVersion"/"Version") and StartUpDev/Version.ini (GetStartUpVersion)
-    // report the base package version, which stays 1.0.1.0 across content
-    // updates; the operator-supplied display version supersedes it while the
-    // hot-update flow itself remains disabled.
+    // "ClientVersion"/"Version") and StartUpDev/Version.ini (GetStartUpVersion,
+    // DirectoryType.Content=1) report the base package version, which stays
+    // 1.0.1.0 across content updates; the operator-supplied display version
+    // supersedes it while the hot-update flow itself remains disabled. The
+    // directory enum is intentionally not filtered here: the version readers
+    // use Content(1), Configs(3) and possibly other engine config layers.
     if (!g_display_version.empty() && Equal(section, L"ClientVersion") && Equal(key, L"Version") &&
         file.size() >= 11 && Equal(file.substr(file.size() - 11), L"Version.ini"))
         return g_display_version.c_str();
+    if (directory != 3) return nullptr;
+    if (Equal(file, L"BaseVersion.ini") && Equal(section, L"ClientVersion") && (Equal(key, L"IsHotUpdate") || Equal(key, L"IsAuth"))) return L"False";
+    if (Equal(file, L"WindowsLauncher.ini") && Equal(section, L"Control") && Equal(key, L"Enable")) return L"False";
     return nullptr;
 }
 Config ReadConfig(const std::filesystem::path& ini) {

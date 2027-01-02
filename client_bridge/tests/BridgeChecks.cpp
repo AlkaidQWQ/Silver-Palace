@@ -47,6 +47,8 @@ int wmain(int argc, wchar_t** argv) {
             "display version overrides package config version");
         Check(bridge::IniOverride(L"SilverPalace/Content/StartUpDev/Version.ini", L"ClientVersion", L"Version", 3) != nullptr,
             "start-up version ini follows the display override");
+        Check(bridge::IniOverride(L"SilverPalace/Config/Version.ini", L"ClientVersion", L"Version", 1) != nullptr,
+            "content-directory version reads follow the display override");
         Check(bridge::IniOverride(L"Config/Version.ini", L"ClientVersion", L"ProjectChangelist", 3) == nullptr,
             "non-version keys stay untouched");
         Check(bridge::IniOverride(L"Config/Version.ini", L"OtherSection", L"Version", 3) == nullptr,
