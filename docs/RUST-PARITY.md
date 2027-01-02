@@ -168,7 +168,7 @@ changing it. No official game files are modified by the backend migration.
 | Detective Talents | Native tree/node data, prerequisites and transactional upgrades |
 | Property | Existing empty house initialization and furniture inventory; placement/income unavailable |
 | Argent Port | Existing native shop-302 routing and supported static exchanges |
-| Evidence Board | Authored cases/clues/evidence, deductions, stages and supported claims |
+| Evidence Board | Authored cases/clues/evidence, deductions, stages and supported claims. `CS_CASE_DATA` and case unlock advance empty automatic stages so the first clue slots can appear. Placing every required clue finishes the next automatic stage, including reminder stage 1002103. |
 | Sparrow Mail | Authored quest-letter delivery, read/reply, item costs and reward claims |
 
 These are backend scopes, not claims that all menu animations or client-side

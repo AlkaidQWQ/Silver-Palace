@@ -55,7 +55,11 @@ the owned case and actual authored identities. Clue batches are bounded to 128,
 reject duplicates and cannot occupy the same nonzero node. Invalid later entries
 roll back the whole batch. The full updated native case is sent after mutations.
 
-Automatic stages advance only when their required clues are placed and deduced.
+Opening case data advances automatic stages whose required clue list is empty, so the board can show the next clue slots. Later automatic stages advance only when their required clues are placed and deduced.
+If `CS_CASE_CLUE_PUT` omits `node_id` and the clue has exactly one legal authored node at the current stage, the server places it on that node. Clues with more than one legal node still require an explicit `node_id`.
+If `CS_CASE_CLUE_PUT` places every clue required by the next automatic stage, the server marks those clues deduced and finishes the stage. The live 1.0.1.1 client does not send `CS_CASE_CLUE_DEDUCE_REQ` after placing the 白银失窃之谜 clues, so opening case data also finishes stage 1002103 when those three clues are already on the board.
+A quest step does not advance while a necessary `post_id` action is still incomplete. If the client later reports an action from a following step, and the current step's necessary main actions are already done, the server completes the current client-only post actions and catches up to the reported step. For 白银失窃之谜, confirming stage 1002103 finishes the deduction. The live client then reports the next step action `1100322100` and does not send post action `1100322020`, so the server also completes that post action from the finished case stage. `CS_REQ_REPORT_NPC_FINISH` for the current conversation NPC completes the following talk action. The live 1.0.1.1 client can remain on the deduction objective at that talk point without sending the finish report, so standing within 800 units of NPC 281304001 also completes action `1100322200`.
+If stage 1002103 was finished before the reminder was confirmed, opening case data restores step 11003220 and returns case 1002 to stage 1002102 with those three clues back in the inventory, so the slots can be filled again. If that post action was skipped and the reminder was already confirmed, opening case data restores step 11003220 and returns the clues to the inventory so the slots can be filled again.
 Ambiguous eligible branches remain pending. Task stages cannot be skipped.
 First completion grants authored stage clues and begins authored follow-up tasks
 once. Multi-ending cases require explicit deduction after their checkpoint;

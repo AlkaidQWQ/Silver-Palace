@@ -37,7 +37,7 @@ impl Content {
         let mut required_ids = HashSet::new();
         let mut failure_ids = HashSet::new();
         for step in self.steps.values() {
-            for id in rows(step, "actions") {
+            for id in rows(step, "actions").iter().chain(rows(step, "post_id")) {
                 if let Some(id) = id.as_i64() {
                     required_ids.insert(id);
                 }

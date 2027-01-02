@@ -13,16 +13,28 @@ impl Game {
     pub(super) fn cases(&self, name: &str, r: &Value) -> Result<Option<Vec<Envelope>>> {
         if name == "CS_CASE_DATA" {
             let mut cases = Vec::new();
-            for row in query(
-                self.db()?,
-                "SELECT id FROM qy_case WHERE role=?1 AND unlocked=1 ORDER BY id",
-                [self.role()?],
-            )? {
-                let id = i(&row, "id");
-                if !self.has_unlock("case_hidden", id)? {
-                    cases.push(self.case_read(id)?.0);
+            let mut extra = self.repair_stolen_silver_board()?;
+            self.economic_tx(|| {
+                for row in query(
+                    self.db()?,
+                    "SELECT id FROM qy_case WHERE role=?1 AND unlocked=1 ORDER BY id",
+                    [self.role()?],
+                )? {
+                    let id = i(&row, "id");
+                    if !self.has_unlock("case_hidden", id)? {
+                        let mut s = self.case_read(id)?.0;
+                        let before = i(&s, "finished_phase");
+                        let deduced = self.deduce_placed_stage_clues(&mut s)?;
+                        self.confirm_pending_reminder(&s)?;
+                        self.case_auto(&mut s, &mut extra)?;
+                        if deduced || i(&s, "finished_phase") != before {
+                            self.case_save(&s, true)?;
+                        }
+                        cases.push(s);
+                    }
                 }
-            }
+                Ok(())
+            })?;
             let mut finished = Vec::new();
             for s in &cases {
                 if i(s, "finished_phase") > 0
@@ -31,10 +43,17 @@ impl Game {
                     finished.push(i(s, "case_id"));
                 }
             }
-            return Ok(Some(vec![self.r(
+            let mut out = vec![self.r(
                 "SC_CASE_DATA",
                 json!({"processing_case":cases,"finished_case":finished}),
-            )?]));
+            )?];
+            out.extend(extra);
+            for case in &cases {
+                if self.case_reminder(case)?.is_some() {
+                    out.push(self.case_updated(case)?);
+                }
+            }
+            return Ok(Some(out));
         }
         if !matches!(
             name,
@@ -55,11 +74,11 @@ impl Game {
             if matches!(name,"CS_CASE_CLUE_PUT"|"CS_CASE_CLUE_UNPUT_REQ"|"CS_CASE_CLUE_DEDUCE_REQ"){
                 let ids=if name=="CS_CASE_CLUE_PUT"{rows(r,"clues").iter().map(|r|i(r,"clue_id")).collect()}else if name=="CS_CASE_CLUE_UNPUT_REQ"{vec![i(r,"clue_id")]}else{numbers(r,"clue_ids")};let id=self.clue_case(&ids)?;let mut s=self.case_read(id)?.0;let mut clues=rows(&s,"clue_status").to_vec();let mut changed=Vec::new();
                 for (index,&clue) in ids.iter().enumerate(){let at=clues.iter().position(|r|i(r,"clue_id")==clue);self.case_error(at.is_some(),"CLUE_NOT_EXIST")?;let at=at.unwrap();
-                    if name=="CS_CASE_CLUE_PUT"{let node=i(&rows(r,"clues")[index],"node_id");let definition=self.content.row("case_mechanics","p_casecluetable",clue).unwrap();check((0..=i64::from(u32::MAX)).contains(&node)&&(node!=0||i(definition,"CluePutType")==2)&&(node==0||self.clue_nodes(&s,clue)?.contains(&node)),"Clue node invalid")?;
+                    if name=="CS_CASE_CLUE_PUT"{let mut node=i(&rows(r,"clues")[index],"node_id");let definition=self.content.row("case_mechanics","p_casecluetable",clue).unwrap();if node==0&&i(definition,"CluePutType")!=2{let nodes=self.clue_nodes(&s,clue)?;if nodes.len()==1{node=*nodes.iter().next().unwrap();}}check((0..=i64::from(u32::MAX)).contains(&node)&&(node!=0||i(definition,"CluePutType")==2)&&(node==0||self.clue_nodes(&s,clue)?.contains(&node)),"Clue node invalid")?;
                         if clues[at]["on_slot"]==true{self.case_error(i(&clues[at],"node_id")==node,"CLUE_ALREADY_PUT")?;}else{self.case_error(node==0||!clues.iter().any(|c|i(c,"clue_id")!=clue&&c["on_slot"]==true&&i(c,"node_id")==node),"CLUE_NODE_CONFLICT")?;let path=self.case_path(id,i(&s,"finished_phase"))?;let checkpoint=numbers(self.case_definition(id)?,"SaveStage").iter().any(|stage|path.contains(stage));clues[at]["on_slot"]=json!(true);clues[at]["node_id"]=json!(node);clues[at]["deduced"]=json!(i(self.case_definition(id)?,"MultiEnding")!=1||!checkpoint);}changed.push(clues[at].clone());
                     }else{self.case_error(clues[at]["on_slot"]==true,"CLUE_NOT_PUT")?;if name=="CS_CASE_CLUE_UNPUT_REQ"{self.case_error(clues[at]["deduced"]!=true,"CLUE_CANNOT_UNPUT")?;clues[at]["on_slot"]=json!(false);clues[at]["node_id"]=json!(0);}else{clues[at]["deduced"]=json!(true);}}
                 }
-                s["clue_status"]=json!(clues);if name!="CS_CASE_CLUE_UNPUT_REQ"{self.case_auto(&mut s,&mut changes)?;}self.case_save(&s,true)?;fields["case_id"]=json!(id);
+                s["clue_status"]=json!(clues);if name!="CS_CASE_CLUE_UNPUT_REQ"{self.confirm_pending_reminder(&s)?;self.case_auto(&mut s,&mut changes)?;}self.case_save(&s,true)?;fields["case_id"]=json!(id);
                 if name=="CS_CASE_CLUE_PUT"{fields["clues"]=json!(changed);fields["finished_phase"]=s["finished_phase"].clone();}else if name=="CS_CASE_CLUE_UNPUT_REQ"{fields["clue_id"]=json!(ids[0]);}else{fields["clue_ids"]=json!(ids);}changes.insert(0,self.case_updated(&s)?);
             }else if name=="CS_CASE_EVIDENCE_DECRYPTED"{
                 let evidence=i(r,"evidence_id");let d=self.content.row("case_mechanics","p_caseevidencetable",evidence);self.case_error(d.is_some(),"EVIDENCE_NOT_EXIST")?;let id=i(d.unwrap(),"CaseID");self.case_error(self.case_unlocked(id)?,"EVIDENCE_NOT_EXIST")?;let mut s=self.case_read(id)?.0;let mut owned=rows(&s,"evidence_status").to_vec();let at=owned.iter().position(|r|i(r,"evidence_id")==evidence);self.case_error(at.is_some(),"EVIDENCE_NOT_EXIST")?;owned[at.unwrap()]["decrypted"]=json!(true);s["evidence_status"]=json!(owned);self.case_save(&s,true)?;fields["evidence_id"]=json!(evidence);changes.push(self.case_updated(&s)?);
@@ -149,7 +168,7 @@ impl Game {
             }
         }
     }
-    fn case_read(&self, id: i64) -> Result<(Value, bool)> {
+    pub(super) fn case_read(&self, id: i64) -> Result<(Value, bool)> {
         self.case_definition(id)?;
         let list = query(
             self.db()?,
@@ -248,15 +267,184 @@ impl Game {
         }
         Ok(())
     }
-    fn case_save(&self, s: &Value, unlocked: bool) -> Result<()> {
+    pub(super) fn case_save(&self, s: &Value, unlocked: bool) -> Result<()> {
         self.validate_case(i(s, "case_id"), s)?;
         let b = self.catalog().encode("msg.ProcessingCase", s)?;
         ensure!(b.len() <= 65536, "Case storage exceeds bound");
         self.db()?.execute("INSERT INTO qy_case VALUES(?1,?2,?3,?4) ON CONFLICT(role,id) DO UPDATE SET unlocked=MAX(unlocked,excluded.unlocked),data=excluded.data",params![self.role()?,i(s,"case_id"),i64::from(unlocked),b])?;
         Ok(())
     }
+    fn case_reminder(&self, s: &Value) -> Result<Option<Value>> {
+        for stage in self.case_next(s)? {
+            let definition = self.case_stage(stage)?;
+            if i(definition, "Reminder") != 1 {
+                continue;
+            }
+            let clues = numbers(definition, "ClueIDList");
+            if clues.is_empty() {
+                continue;
+            }
+            let placed = clues.iter().all(|id| {
+                rows(s, "clue_status")
+                    .iter()
+                    .any(|clue| i(clue, "clue_id") == *id && clue["on_slot"] == true)
+            });
+            if placed {
+                tracing::info!(
+                    event = "CASE_REMINDER_READY",
+                    case_id = i(s, "case_id"),
+                    reminder_phase = stage
+                );
+                return Ok(Some(json!({"is_reminder": true, "reminder_phase": stage})));
+            }
+        }
+        let finished = i(s, "finished_phase");
+        if finished > 0
+            && i(self.case_stage(finished)?, "Reminder") == 1
+            && !self.has_unlock("case_reminder", finished)?
+        {
+            let clues = numbers(self.case_stage(finished)?, "ClueIDList");
+            let placed = !clues.is_empty()
+                && clues.iter().all(|id| {
+                    rows(s, "clue_status")
+                        .iter()
+                        .any(|clue| i(clue, "clue_id") == *id && clue["on_slot"] == true)
+                });
+            if placed {
+                tracing::info!(
+                    event = "CASE_REMINDER_READY",
+                    case_id = i(s, "case_id"),
+                    reminder_phase = finished
+                );
+                return Ok(Some(json!({"is_reminder": true, "reminder_phase": finished})));
+            }
+        }
+        Ok(None)
+    }
+    fn deduce_placed_stage_clues(&self, s: &mut Value) -> Result<bool> {
+        let mut changed = false;
+        for stage in self.case_next(s)? {
+            if i(self.case_stage(stage)?, "StageAdvanceType") != 1 {
+                continue;
+            }
+            let required = numbers(self.case_stage(stage)?, "ClueIDList");
+            if required.is_empty()
+                || !required.iter().all(|id| {
+                    rows(s, "clue_status")
+                        .iter()
+                        .any(|clue| i(clue, "clue_id") == *id && clue["on_slot"] == true)
+                })
+            {
+                continue;
+            }
+            if let Some(clues) = s["clue_status"].as_array_mut() {
+                for clue in clues {
+                    if required.contains(&i(clue, "clue_id")) && clue["deduced"] != true {
+                        clue["deduced"] = json!(true);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            tracing::info!(
+                event = "CASE_PLACED_CLUES_DEDUCED",
+                case_id = i(s, "case_id"),
+                finished_phase = i(s, "finished_phase")
+            );
+        }
+        Ok(changed)
+    }
     fn case_updated(&self, s: &Value) -> Result<Envelope> {
-        self.r("SC_CASE_UPDATE_NTF", json!({"processing_case":s}))
+        let mut body = json!({"processing_case": s});
+        if let Some(reminder) = self.case_reminder(s)? {
+            body["reminder_info"] = reminder;
+        }
+        self.r("SC_CASE_UPDATE_NTF", body)
+    }
+    fn unplace_stolen_silver_clues(&self, case: &mut Value) {
+        if let Some(clues) = case["clue_status"].as_array_mut() {
+            for clue in clues {
+                if [1002201, 1002202, 1002203].contains(&i(clue, "clue_id")) {
+                    clue["on_slot"] = json!(false);
+                    clue["node_id"] = json!(0);
+                    clue["deduced"] = json!(false);
+                }
+            }
+        }
+    }
+    pub(super) fn repair_stolen_silver_board(&self) -> Result<Vec<Envelope>> {
+        let Some(row) = query(
+            self.db()?,
+            "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=11003 AND finished=0",
+            [self.role()?],
+        )?
+        .into_iter()
+        .next() else {
+            return Ok(vec![]);
+        };
+        let step = i(&row, "step");
+        let done = |action: i64| -> Result<bool> {
+            Ok(query(
+                self.db()?,
+                "SELECT progress FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11003 AND action=?2",
+                params![self.role()?, action],
+            )?
+            .first()
+            .is_some_and(|progress| i(progress, "progress") >= 1))
+        };
+        if done(1100322200)? {
+            return Ok(vec![]);
+        }
+        let reminder_pending = self.case_unlocked(1002)?
+            && i(&self.case_read(1002)?.0, "finished_phase") == 1002103
+            && !self.has_unlock("case_reminder", 1002103)?;
+        if !reminder_pending
+            && ((step != 11003221 && step != 11003222) || done(1100322020)?)
+        {
+            return Ok(vec![]);
+        }
+        if step != 11003220 {
+            self.db()?.execute(
+                "UPDATE offline_quest SET step=11003220 WHERE role=?1 AND type=1 AND task=11003 AND finished=0",
+                [self.role()?],
+            )?;
+            for action in [1100322000, 1100322020, 1100322100, 1100322200] {
+                for table in [
+                    "offline_quest_action",
+                    "qy_quest_signal",
+                    "qy_quest_pending",
+                ] {
+                    self.db()?.execute(
+                        &format!("DELETE FROM {table} WHERE role=?1 AND type=1 AND task=11003 AND action=?2"),
+                        params![self.role()?, action],
+                    )?;
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if self.case_unlocked(1002)? {
+            let mut case = self.case_read(1002)?.0;
+            if i(&case, "finished_phase") == 1002103 {
+                self.unplace_stolen_silver_clues(&mut case);
+                case["finished_phase"] = json!(1002102);
+                self.case_save(&case, true)?;
+                self.db()?.execute(
+                    "DELETE FROM qy_unlock WHERE role=?1 AND kind='case_stage_1002' AND id=1002103",
+                    [self.role()?],
+                )?;
+                out.push(self.case_updated(&case)?);
+            }
+        }
+        if let Some((state, _)) = self.quest(1, 11003)? {
+            out.push(self.quest_notification(state, "ETASK_ACTION_UPDATE_TYPE_NORMAL")?);
+        }
+        tracing::info!(
+            event = "QUEST_DEDUCTION_BOARD_RESTORED",
+            task_id = 11003,
+            restored_step = 11003220
+        );
+        Ok(out)
     }
     fn case_unlocked(&self, id: i64) -> Result<bool> {
         Ok(self
@@ -275,8 +463,13 @@ impl Game {
             "DELETE FROM qy_unlock WHERE role=?1 AND kind='case_hidden' AND id=?2",
             params![self.role()?, id],
         )?;
+        let mut s = s;
+        let mut extra = Vec::new();
+        self.case_auto(&mut s, &mut extra)?;
         self.case_save(&s, true)?;
-        Ok(vec![self.r("SC_CASE_RECEIVE_NTF",json!({"case_id":id,"clue_status":s["clue_status"],"evidence_ids":rows(&s,"evidence_status").iter().map(|e|i(e,"evidence_id")).collect::<Vec<_>>()}))?])
+        let mut out = vec![self.r("SC_CASE_RECEIVE_NTF",json!({"case_id":id,"clue_status":s["clue_status"],"evidence_ids":rows(&s,"evidence_status").iter().map(|e|i(e,"evidence_id")).collect::<Vec<_>>()}))?];
+        out.extend(extra);
+        Ok(out)
     }
     pub(super) fn case_grant_evidence(&self, id: i64) -> Result<Vec<Envelope>> {
         let d = self
@@ -400,6 +593,25 @@ impl Game {
                     .iter()
                     .any(|c| i(c, "clue_id") == *id && c["on_slot"] == true && c["deduced"] == true)
             }))
+    }
+    fn confirm_pending_reminder(&self, s: &Value) -> Result<()> {
+        for stage in self.case_next(s)? {
+            if i(self.case_stage(stage)?, "Reminder") != 1 {
+                continue;
+            }
+            let required = numbers(self.case_stage(stage)?, "ClueIDList");
+            if required.is_empty()
+                || !required.iter().all(|id| {
+                    rows(s, "clue_status")
+                        .iter()
+                        .any(|clue| i(clue, "clue_id") == *id && clue["on_slot"] == true)
+                })
+            {
+                continue;
+            }
+            self.unlock("case_reminder", stage)?;
+        }
+        Ok(())
     }
     fn case_complete(&self, s: &mut Value, stage: i64, out: &mut Vec<Envelope>) -> Result<()> {
         let d = self.case_stage(stage)?;
