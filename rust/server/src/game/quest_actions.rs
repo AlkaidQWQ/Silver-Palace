@@ -192,9 +192,128 @@ impl Game {
     pub(super) fn quest_notification(&self, data: Value, event: &str) -> Result<Envelope> {
         self.r("SC_NTF_TASK_PROGRESS_UPDATE",json!({"updated_data":data,"updateType":self.content.enum_value("EnmTaskActionUpdateType",event)?}))
     }
+    pub(super) fn step_listed_actions(step: &Value) -> Vec<i64> {
+        let mut ids = numbers(step, "actions");
+        for id in numbers(step, "post_id") {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
     fn action_progress(&self, kind: i64, task: i64, action: i64, progress: i64) -> Result<()> {
         self.db()?.execute("INSERT INTO offline_quest_action VALUES(?1,?2,?3,?4,?5) ON CONFLICT(role,type,task,action) DO UPDATE SET progress=MAX(progress,excluded.progress)",params![self.role()?,kind,task,action,progress])?;
         Ok(())
+    }
+    fn finish_stolen_silver_deduction_post(&self) -> Result<bool> {
+        let Some(row) = query(
+            self.db()?,
+            "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=11003 AND finished=0 AND activated=1",
+            [self.role()?],
+        )?
+        .into_iter()
+        .next() else {
+            return Ok(false);
+        };
+        if i(&row, "step") != 11003220 || !self.case_finished_stage(1002, 1002103)? {
+            return Ok(false);
+        }
+        let done = |action: i64| -> Result<bool> {
+            Ok(query(
+                self.db()?,
+                "SELECT progress FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11003 AND action=?2",
+                params![self.role()?, action],
+            )?
+            .first()
+            .is_some_and(|progress| i(progress, "progress") >= 1))
+        };
+        if !done(1100322000)? || done(1100322020)? {
+            return Ok(false);
+        }
+        // The live client finishes stage 1002103 and reports the next step
+        // action 1100322100; it does not send 1100322020.
+        self.action_progress(1, 11003, 1100322020, 1)?;
+        tracing::info!(
+            event = "QUEST_DEDUCTION_POST_COMPLETED",
+            task_id = 11003,
+            action = 1100322020
+        );
+        Ok(true)
+    }
+    fn catch_up_quest_to_action(&self, kind: i64, action_id: i64) -> Result<bool> {
+        let Some(action) = self.content.actions.get(&(kind, action_id)) else {
+            return Ok(false);
+        };
+        let origin = i(action, "origin_step");
+        let mut caught = false;
+        for q in query(
+            self.db()?,
+            "SELECT task,step FROM offline_quest WHERE role=?1 AND type=?2 AND finished=0 AND activated=1",
+            params![self.role()?, kind],
+        )? {
+            let task = i(&q, "task");
+            let steps = numbers(
+                self.content
+                    .tasks
+                    .get(&(kind, task))
+                    .context("Quest missing")?,
+                "steps",
+            );
+            let Some(target) = steps.iter().position(|step| *step == origin) else {
+                continue;
+            };
+            loop {
+                let Some((state, false)) = self.quest(kind, task)? else {
+                    break;
+                };
+                let current_step = i(&state["current_step"], "step_id");
+                let Some(current) = steps.iter().position(|step| *step == current_step) else {
+                    break;
+                };
+                if current >= target {
+                    break;
+                }
+                let step = self
+                    .content
+                    .steps
+                    .get(&(kind, current_step))
+                    .context("Active quest step missing")?;
+                let mains_done = numbers(step, "actions").into_iter().all(|id| {
+                    !self
+                        .content
+                        .actions
+                        .get(&(kind, id))
+                        .is_some_and(|row| flag(row, "necessary"))
+                        || rows(&state["current_step"], "actions")
+                            .iter()
+                            .any(|row| i(row, "action_id") == id && i(row, "progress") >= 1)
+                });
+                if !mains_done {
+                    break;
+                }
+                for post in numbers(step, "post_id") {
+                    let Some(row) = self.content.actions.get(&(kind, post)) else {
+                        continue;
+                    };
+                    if flag(row, "necessary") && i(row, "server_target_type") == 0 {
+                        self.action_progress(kind, task, post, 1)?;
+                    }
+                }
+                let mut notifications = Vec::new();
+                if !self.quest_ready(kind, task, true, &mut notifications)? {
+                    break;
+                }
+                caught = true;
+                tracing::info!(
+                    event = "QUEST_STEP_CAUGHT_UP",
+                    task_type = kind,
+                    task_id = task,
+                    from_step = current_step,
+                    reported_action = action_id
+                );
+            }
+        }
+        Ok(caught)
     }
     pub(super) fn quest_advance(&self, kind: i64, task: i64) -> Result<Vec<Envelope>> {
         let (state, done) = self.quest(kind, task)?.context("Quest missing")?;
@@ -296,7 +415,7 @@ impl Game {
             .steps
             .get(&(kind, i(&state["current_step"], "step_id")))
             .context("Step missing")?;
-        let required = numbers(step, "actions")
+        let required = Self::step_listed_actions(step)
             .into_iter()
             .filter(|id| {
                 self.content
@@ -397,7 +516,7 @@ impl Game {
             let Some(s) = self.content.steps.get(&(kind, *id)) else {
                 continue;
             };
-            for action in numbers(s, "actions")
+            for action in Self::step_listed_actions(s)
                 .into_iter()
                 .chain(numbers(s, "fail_action"))
             {
@@ -593,8 +712,69 @@ if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)
             Err(e) => Err(e),
         }
     }
+    fn finish_nearby_stolen_silver_talk(&self) -> Result<bool> {
+        let Some(row) = query(
+            self.db()?,
+            "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=11003 AND finished=0 AND activated=1",
+            [self.role()?],
+        )?
+        .into_iter()
+        .next() else {
+            return Ok(false);
+        };
+        if i(&row, "step") != 11003222 {
+            return Ok(false);
+        }
+        let Some(npc) = self.content.row("npc", "p_functionalnpc_com", 281304001) else {
+            return Ok(false);
+        };
+        if i(npc, "MapID") != self.map {
+            return Ok(false);
+        }
+        let Some(position) = npc.get("Position") else {
+            return Ok(false);
+        };
+        let items = rows(position, "items");
+        if items.len() < 4 {
+            return Ok(false);
+        }
+        let coord = |item: &Value| {
+            item.as_f64()
+                .or_else(|| item.as_str().and_then(|text| text.parse::<f64>().ok()))
+        };
+        let (Some(nx), Some(ny), Some(nz)) = (coord(&items[1]), coord(&items[2]), coord(&items[3]))
+        else {
+            return Ok(false);
+        };
+        let Some(player) = query(
+            self.db()?,
+            "SELECT x,y,z FROM offline_position WHERE role=?1 AND map=?2",
+            params![self.role()?, self.map],
+        )?
+        .into_iter()
+        .next() else {
+            return Ok(false);
+        };
+        let dx = i(&player, "x") as f64 - nx;
+        let dy = i(&player, "y") as f64 - ny;
+        let dz = i(&player, "z") as f64 - nz;
+        // The live 1.0.1.1 client stands on this talk point and never sends
+        // CS_REQ_REPORT_NPC_FINISH, so the deduction objective stays on screen.
+        if dx * dx + dy * dy + dz * dz > 800.0 * 800.0 {
+            return Ok(false);
+        }
+        self.action_progress(1, 11003, 1100322200, 1)?;
+        tracing::info!(
+            event = "QUEST_STOLEN_SILVER_TALK_COMPLETED",
+            task_id = 11003,
+            action = 1100322200,
+            npc = 281304001
+        );
+        Ok(true)
+    }
     pub(super) fn quest_pump(&self) -> Result<Vec<Envelope>> {
         let mut out = self.deliver_letters()?;
+        out.extend(self.repair_stolen_silver_board()?);
         for _ in 0..64 {
             let mut changed = false;
             for q in query(
@@ -614,13 +794,15 @@ if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)
                     "Stored quest ownership differs"
                 );
                 let mut local = false;
-                for id in numbers(s, "actions") {
+                for id in Self::step_listed_actions(s) {
                     if let Some(a) = self.content.actions.get(&(k, id))
                         && ![0, 4, 46].contains(&i(a, "server_target_type"))
                     {
                         local |= self.apply_action(k, task, a, &mut out)?;
                     }
                 }
+                local |= self.finish_stolen_silver_deduction_post()?;
+                local |= self.finish_nearby_stolen_silver_talk()?;
                 let advanced = self.quest_ready(k, task, local, &mut out)?;
                 if !advanced && self.quest_fail_condition(k, task, s)? {
                     // The authored failure condition fired; the step returns to
@@ -728,6 +910,9 @@ if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)
         if prior.iter().any(|r| i(r, "progress") >= 1) {
             return Ok(vec![reply(0, 1)?]);
         }
+        if p == 1 {
+            self.catch_up_quest_to_action(k, id)?;
+        }
         for q in query(
             self.db()?,
             "SELECT task,step,activated FROM offline_quest WHERE role=?1 AND type=?2 AND finished=0",
@@ -738,7 +923,7 @@ if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)
             let Some(current) = self.content.steps.get(&(k, step)) else {
                 continue;
             };
-            let in_actions = numbers(current, "actions").contains(&id);
+            let in_actions = Self::step_listed_actions(current).contains(&id);
             let in_failures = numbers(current, "fail_action").contains(&id);
             if i(a, "origin_step") != step || (!in_actions && !in_failures) {
                 continue;
@@ -805,7 +990,7 @@ if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)
                         .content
                         .steps
                         .get(&(k, i(a, "origin_step")))
-                        .is_some_and(|s| numbers(s, "actions").contains(&id))
+                        .is_some_and(|s| Self::step_listed_actions(s).contains(&id))
                     && (i(&q, "finished") != 0
                         || steps
                             .iter()
@@ -813,11 +998,52 @@ if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)
                             .is_some_and(|current| index < current))
                 {
                     self.action_progress(k, task, id, p)?;
-                    return Ok(vec![reply(0, p)?]);
+                    let mut out = vec![reply(0, p)?];
+                    if let Some((state, _)) = self.quest(k, task)? {
+                        out.push(self.quest_notification(
+                            state,
+                            "ETASK_ACTION_UPDATE_TYPE_NORMAL",
+                        )?);
+                    }
+                    return Ok(out);
                 }
             }
         }
         Ok(vec![reply(self.invalid()?, 0)?])
+    }
+    pub(super) fn complete_current_npc_talk(&self, npc: i64) -> Result<Vec<Envelope>> {
+        let mut out = Vec::new();
+        for q in query(
+            self.db()?,
+            "SELECT type,task,step FROM offline_quest WHERE role=?1 AND finished=0 AND activated=1",
+            [self.role()?],
+        )? {
+            let kind = i(&q, "type");
+            let Some(step) = self.content.steps.get(&(kind, i(&q, "step"))) else {
+                continue;
+            };
+            for id in Self::step_listed_actions(step) {
+                let Some(action) = self.content.actions.get(&(kind, id)) else {
+                    continue;
+                };
+                if i(action, "target_type") != 32 {
+                    continue;
+                }
+                let authored = action["client_param1"]
+                    .as_str()
+                    .and_then(|text| text.parse::<i64>().ok())
+                    .unwrap_or(0);
+                if authored != npc {
+                    continue;
+                }
+                out.extend(self.quest_report(&json!({
+                    "task_type": kind,
+                    "action_id": id,
+                    "progress": 1
+                }))?);
+            }
+        }
+        Ok(out)
     }
 }
 pub(super) fn nonnegative(s: &str) -> Result<i64> {

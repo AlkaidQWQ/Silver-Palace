@@ -1,4 +1,4 @@
-use super::economy::numbers;
+use super::economy::{check, numbers};
 use super::*;
 
 // Functional NPC coordinates are server-authoritative in cs_npc.proto: clients
@@ -81,6 +81,34 @@ impl Game {
                     0,
                     npcs,
                 )?]))
+            }
+            "CS_NPC_DIALOGUE" => {
+                let id = i(r, "NPC_id");
+                tracing::info!(event = "GAME_NPC_DIALOGUE", npc = id);
+                check(
+                    (1..=i64::from(u32::MAX)).contains(&id),
+                    "Dialogue NPC invalid",
+                )?;
+                Ok(Some(vec![]))
+            }
+            "CS_REQ_REPORT_NPC_FINISH" => {
+                let npc = i(r, "npc_id");
+                let track = i(r, "track_id");
+                if !(0..=i64::from(u32::MAX)).contains(&track)
+                    || !(1..=i64::from(u32::MAX)).contains(&npc)
+                {
+                    return Ok(Some(vec![self.r(
+                        "SC_RES_REPORT_NPC_FINISH",
+                        json!({"result": self.invalid()?, "track_id": track, "npc_id": npc}),
+                    )?]));
+                }
+                tracing::info!(event = "GAME_NPC_FINISH", npc = npc, track = track);
+                let mut out = vec![self.r(
+                    "SC_RES_REPORT_NPC_FINISH",
+                    json!({"result": 0, "track_id": track, "npc_id": npc}),
+                )?];
+                out.extend(self.complete_current_npc_talk(npc)?);
+                Ok(Some(out))
             }
             "CS_NPC_POS_BY_ID_REQ" => {
                 let ids = numbers(r, "npc_ids");

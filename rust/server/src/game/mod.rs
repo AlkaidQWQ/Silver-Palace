@@ -393,6 +393,14 @@ impl Application for Game {
         if name == "CS_ACCOUNT_LOGIN" {
             return self.login(&request, connection);
         }
+        if name.starts_with("CS_CASE")
+            || name.starts_with("CS_ROOKIE_GUIDE")
+            || name.starts_with("CS_TASK")
+            || name.starts_with("CS_NPC")
+            || name == "CS_REQ_REPORT_NPC_FINISH"
+        {
+            tracing::info!(event="GAME_CASE_OR_GUIDE",command=%name,request=%request);
+        }
         ensure!(self.phase != Phase::Connected, "Account login required");
         let phase = self.phase;
         let map = self.map;

@@ -37,9 +37,10 @@ impl Game {
             .content
             .steps
             .get(&(kind, step))
-            .map_or(&[][..], |r| rows(r, "actions"));
+            .map(Self::step_listed_actions)
+            .unwrap_or_default();
         Ok(Some((
-            json!({"task_id":task,"task_type":kind,"is_activated":i(q,"activated")!=0,"current_step":{"step_id":step,"actions":action_ids.iter().filter_map(Value::as_i64).map(|id|json!({"action_id":id,"progress":actions.get(&id).copied().unwrap_or(0),"max_progress":1})).collect::<Vec<_>>()},"local_variables":variables.into_iter().map(|(id,value)|json!({"var_id":id,"value":value})).collect::<Vec<_>>()}),
+            json!({"task_id":task,"task_type":kind,"is_activated":i(q,"activated")!=0,"current_step":{"step_id":step,"actions":action_ids.into_iter().map(|id|json!({"action_id":id,"progress":actions.get(&id).copied().unwrap_or(0),"max_progress":1})).collect::<Vec<_>>()},"local_variables":variables.into_iter().map(|(id,value)|json!({"var_id":id,"value":value})).collect::<Vec<_>>()}),
             i(q, "finished") != 0,
         )))
     }

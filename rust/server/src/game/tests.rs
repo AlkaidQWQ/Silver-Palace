@@ -611,6 +611,7 @@ fn case_ownership_clues_and_failed_compound_effect_are_durable() -> Result<()> {
         data[0]["processing_case"][0]["clue_status"][0]["clue_id"],
         1002201
     );
+    assert_eq!(data[0]["processing_case"][0]["finished_phase"], 1002102);
     let invalid = env.call(
         "CS_CASE_CLUE_PUT",
         json!({"clues":[{"clue_id":1002201,"node_id":u32::MAX}]}),
@@ -3429,3 +3430,525 @@ fn wanted_hotel_meta_credit_talent_shop_settlement_and_lock_picking() -> Result<
     assert_eq!(i(&info["info"]["pin_info"], "max_durability"), 100);
     Ok(())
 }
+#[test]
+fn case_board_open_and_clue_put_finish_stolen_silver_stage() -> Result<()> {
+    let mut env = TestGame::new()?;
+    env.game.case_unlock(1002)?;
+    for clue in [1002201, 1002202, 1002203] {
+        env.game.case_grant_clue(clue)?;
+    }
+    let data = env.call("CS_CASE_DATA", json!({}))?;
+    let case = data[0]["processing_case"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["case_id"] == 1002))
+        .context("Case 1002 missing")?;
+    assert_eq!(case["finished_phase"], 1002102);
+    let put = env.call(
+        "CS_CASE_CLUE_PUT",
+        json!({"clues":[
+            {"clue_id":1002201,"node_id":1002201},
+            {"clue_id":1002202,"node_id":1002202},
+            {"clue_id":1002203,"node_id":1002203}
+        ]}),
+    )?;
+    let reply = put
+        .iter()
+        .find(|row| row.get("finished_phase").is_some())
+        .context("Clue put reply missing")?;
+    assert_eq!(reply["result"], 0);
+    assert_eq!(reply["finished_phase"], 1002103);
+    assert!(env.game.case_finished_stage(1002, 1002103)?);
+    Ok(())
+}
+#[test]
+fn case_clue_put_without_node_id_uses_unique_authored_slot() -> Result<()> {
+    let mut env = TestGame::new()?;
+    env.game.case_unlock(1002)?;
+    for clue in [1002201, 1002202, 1002203] {
+        env.game.case_grant_clue(clue)?;
+    }
+    let data = env.call("CS_CASE_DATA", json!({}))?;
+    assert_eq!(data[0]["processing_case"][0]["finished_phase"], 1002102);
+    let encoded = env.game.catalog().reply(
+        "CS_CASE_CLUE_PUT",
+        &json!({"clues":[{"clue_id":1002201,"node_id":1002201}]}),
+    )?;
+    let decoded = env.game.catalog().decode(
+        env.game.catalog().command_type(encoded.command()?)?,
+        &encoded.body,
+    )?;
+    assert_eq!(decoded["clues"][0]["node_id"], 1002201);
+    let put = env.call(
+        "CS_CASE_CLUE_PUT",
+        json!({"clues":[
+            {"clue_id":1002201},
+            {"clue_id":1002202},
+            {"clue_id":1002203}
+        ]}),
+    )?;
+    let reply = put
+        .iter()
+        .find(|row| row.get("finished_phase").is_some())
+        .context("Clue put reply missing")?;
+    assert_eq!(reply["result"], 0);
+    assert_eq!(reply["finished_phase"], 1002103);
+    let placed = reply["clues"].as_array().context("Placed clues missing")?;
+    assert_eq!(placed[0]["node_id"], 1002201);
+    assert_eq!(placed[1]["node_id"], 1002202);
+    assert_eq!(placed[2]["node_id"], 1002203);
+    assert!(env.game.case_finished_stage(1002, 1002103)?);
+    Ok(())
+}
+#[test]
+fn stolen_silver_deduction_waits_for_post_action_then_board_talk() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,11003,11003220,1,0)",
+        [role],
+    )?;
+    env.game.case_unlock(1002)?;
+    for clue in [1002201, 1002202, 1002203] {
+        env.game.case_grant_clue(clue)?;
+    }
+    env.call("CS_CASE_DATA", json!({}))?;
+    let snapshot = env.game.quest(1, 11003)?.context("Quest 11003 missing")?.0;
+    let listed = rows(&snapshot["current_step"], "actions");
+    assert!(listed.iter().any(|row| i(row, "action_id") == 1100322020));
+    env.call(
+        "CS_CASE_CLUE_PUT",
+        json!({"clues":[
+            {"clue_id":1002201},
+            {"clue_id":1002202},
+            {"clue_id":1002203}
+        ]}),
+    )?;
+    assert!(env.game.case_finished_stage(1002, 1002103)?);
+    let step = |env: &TestGame| -> Result<i64> {
+        Ok(env.game.db()?.query_row(
+            "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+            [role],
+            |row| row.get(0),
+        )?)
+    };
+    let post: i64 = env.game.db()?.query_row(
+        "SELECT progress FROM offline_quest_action WHERE role=?1 AND action=1100322020",
+        [role],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        post, 1,
+        "finished deduction stage must complete the unreported post action"
+    );
+    assert_eq!(step(&env)?, 11003221);
+    let follow = env.call(
+        "CS_TASK_ACTION_UPDATE",
+        json!({"task_type": 1, "action_id": 1100322100i64, "progress": 1}),
+    )?;
+    assert!(follow.iter().any(|row| i(row, "result") == 0));
+    assert_eq!(step(&env)?, 11003222);
+    let dialogue = env.call("CS_NPC_DIALOGUE", json!({"NPC_id": 281304001i64}))?;
+    assert!(dialogue.is_empty());
+    let finish = env.call(
+        "CS_REQ_REPORT_NPC_FINISH",
+        json!({"track_id": 1, "npc_id": 281304001i64, "finish_time": 1}),
+    )?;
+    assert!(
+        finish
+            .iter()
+            .any(|row| i(row, "result") == 0 && i(row, "npc_id") == 281304001)
+    );
+    assert_ne!(
+        step(&env)?,
+        11003222,
+        "board conversation must leave the deduction step"
+    );
+    let progress: i64 = env.game.db()?.query_row(
+        "SELECT progress FROM offline_quest_action WHERE role=?1 AND action=1100322200",
+        [role],
+        |row| row.get(0),
+    )?;
+    assert_eq!(progress, 1);
+    Ok(())
+}
+#[test]
+fn nearby_stolen_silver_talk_finishes_without_client_npc_report() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,11003,11003220,1,0)",
+        [role],
+    )?;
+    env.game.case_unlock(1002)?;
+    for clue in [1002201, 1002202, 1002203] {
+        env.game.case_grant_clue(clue)?;
+    }
+    env.call("CS_CASE_DATA", json!({}))?;
+    env.call(
+        "CS_CASE_CLUE_PUT",
+        json!({"clues":[
+            {"clue_id":1002201},
+            {"clue_id":1002202},
+            {"clue_id":1002203}
+        ]}),
+    )?;
+    env.call(
+        "CS_TASK_ACTION_UPDATE",
+        json!({"task_type": 1, "action_id": 1100322100i64, "progress": 1}),
+    )?;
+    let step = |env: &TestGame| -> Result<i64> {
+        Ok(env.game.db()?.query_row(
+            "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+            [role],
+            |row| row.get(0),
+        )?)
+    };
+    assert_eq!(step(&env)?, 11003222);
+    env.game.db()?.execute(
+        "UPDATE offline_position SET x=100000,y=100000,z=100000 WHERE role=?1 AND map=?2",
+        params![role, 100001001001i64],
+    )?;
+    env.game.quest_pump()?;
+    assert_eq!(step(&env)?, 11003222);
+    env.game.db()?.execute(
+        "UPDATE offline_position SET x=133168,y=32277,z=33053 WHERE role=?1 AND map=?2",
+        params![role, 100001001001i64],
+    )?;
+    env.game.quest_pump()?;
+    assert_ne!(step(&env)?, 11003222);
+    let progress: i64 = env.game.db()?.query_row(
+        "SELECT progress FROM offline_quest_action WHERE role=?1 AND action=1100322200",
+        [role],
+        |row| row.get(0),
+    )?;
+    assert_eq!(progress, 1);
+    Ok(())
+}
+#[test]
+fn later_step_report_catches_up_unreported_client_post_actions() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,11003,11003220,1,0)",
+        [role],
+    )?;
+    env.game.case_unlock(1002)?;
+    for clue in [1002201, 1002202, 1002203] {
+        env.game.case_grant_clue(clue)?;
+    }
+    env.call("CS_CASE_DATA", json!({}))?;
+    env.call(
+        "CS_CASE_CLUE_PUT",
+        json!({"clues":[
+            {"clue_id":1002201},
+            {"clue_id":1002202},
+            {"clue_id":1002203}
+        ]}),
+    )?;
+    env.call(
+        "CS_CASE_CLUE_DEDUCE_REQ",
+        json!({"clue_ids":[1002201,1002202,1002203]}),
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11003 AND action=1100322020",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "UPDATE offline_quest SET step=11003220 WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    let follow = env.call(
+        "CS_TASK_ACTION_UPDATE",
+        json!({"task_type": 1, "action_id": 1100322100i64, "progress": 1}),
+    )?;
+    assert!(
+        follow
+            .iter()
+            .any(|row| i(row, "result") == 0 && i(row, "action_id") == 1100322100)
+    );
+    let step: i64 = env.game.db()?.query_row(
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+        |row| row.get(0),
+    )?;
+    assert_eq!(step, 11003222);
+    Ok(())
+}
+#[test]
+fn skipped_stolen_silver_post_action_restores_the_deduction_board() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,11003,11003220,1,0)",
+        [role],
+    )?;
+    env.game.case_unlock(1002)?;
+    for clue in [1002201, 1002202, 1002203] {
+        env.game.case_grant_clue(clue)?;
+    }
+    env.call("CS_CASE_DATA", json!({}))?;
+    env.call(
+        "CS_CASE_CLUE_PUT",
+        json!({"clues":[
+            {"clue_id":1002201},
+            {"clue_id":1002202},
+            {"clue_id":1002203}
+        ]}),
+    )?;
+    env.call(
+        "CS_CASE_CLUE_DEDUCE_REQ",
+        json!({"clue_ids":[1002201,1002202,1002203]}),
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM qy_unlock WHERE role=?1 AND kind='case_reminder' AND id=1002103",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11003 AND action=1100322020",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "UPDATE offline_quest SET step=11003222 WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    for action in [1100322000, 1100322100] {
+        env.game.db()?.execute(
+            "INSERT OR REPLACE INTO offline_quest_action VALUES(?1,1,11003,?2,1)",
+            params![role, action],
+        )?;
+    }
+    let data = env.call("CS_CASE_DATA", json!({}))?;
+    let case = data[0]["processing_case"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["case_id"] == 1002))
+        .context("Case 1002 missing")?;
+    assert_eq!(case["finished_phase"], 1002102);
+    let clues = case["clue_status"].as_array().context("Clues missing")?;
+    assert!(clues.iter().all(|clue| {
+        ![1002201, 1002202, 1002203].contains(&i(clue, "clue_id"))
+            || clue["on_slot"] != true && clue["deduced"] != true
+    }));
+    let step: i64 = env.game.db()?.query_row(
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+        |row| row.get(0),
+    )?;
+    assert_eq!(step, 11003220);
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest_action VALUES(?1,1,11003,1100322020,1)",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "UPDATE offline_quest SET step=11003222 WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.call("CS_CASE_DATA", json!({}))?;
+    let kept: i64 = env.game.db()?.query_row(
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        kept, 11003222,
+        "a finished post action must not rewind the quest"
+    );
+    Ok(())
+}
+#[test]
+fn placed_stolen_silver_clues_finish_without_client_deduce() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,11003,11003220,1,0)",
+        [role],
+    )?;
+    env.game.case_unlock(1002)?;
+    for clue in [1002201, 1002202, 1002203] {
+        env.game.case_grant_clue(clue)?;
+    }
+    env.call("CS_CASE_DATA", json!({}))?;
+    env.call(
+        "CS_CASE_CLUE_PUT",
+        json!({"clues":[
+            {"clue_id":1002201},
+            {"clue_id":1002202},
+            {"clue_id":1002203}
+        ]}),
+    )?;
+    let data = env.call("CS_CASE_DATA", json!({}))?;
+    let processing = data[0]["processing_case"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["case_id"] == 1002))
+        .context("Case 1002 missing")?;
+    assert_eq!(processing["finished_phase"], 1002103);
+    assert!(env.game.case_finished_stage(1002, 1002103)?);
+    let step: i64 = env.game.db()?.query_row(
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+        |row| row.get(0),
+    )?;
+    assert_eq!(step, 11003221);
+    Ok(())
+}
+
+#[test]
+fn unconfirmed_stolen_silver_reminder_restores_the_board() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,11003,11003220,1,0)",
+        [role],
+    )?;
+    env.game.case_unlock(1002)?;
+    for clue in [1002201, 1002202, 1002203] {
+        env.game.case_grant_clue(clue)?;
+    }
+    env.call("CS_CASE_DATA", json!({}))?;
+    env.call(
+        "CS_CASE_CLUE_PUT",
+        json!({"clues":[
+            {"clue_id":1002201},
+            {"clue_id":1002202},
+            {"clue_id":1002203}
+        ]}),
+    )?;
+    env.call(
+        "CS_CASE_CLUE_DEDUCE_REQ",
+        json!({"clue_ids":[1002201,1002202,1002203]}),
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM qy_unlock WHERE role=?1 AND kind='case_reminder' AND id=1002103",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "UPDATE offline_quest SET step=11003222 WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    let data = env.call("CS_CASE_DATA", json!({}))?;
+    let processing = data[0]["processing_case"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["case_id"] == 1002))
+        .context("Case 1002 missing")?;
+    assert_eq!(processing["finished_phase"], 1002102);
+    let clues = processing["clue_status"]
+        .as_array()
+        .context("Clues missing")?;
+    assert!(clues.iter().all(|clue| {
+        ![1002201, 1002202, 1002203].contains(&i(clue, "clue_id"))
+            || clue["on_slot"] != true && clue["deduced"] != true
+    }));
+    let step: i64 = env.game.db()?.query_row(
+        "SELECT step FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+        |row| row.get(0),
+    )?;
+    assert_eq!(step, 11003220);
+    Ok(())
+}
+
+#[test]
+fn placed_stolen_silver_clues_finish_on_case_data() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM offline_quest_action WHERE role=?1 AND type=1 AND task=11003",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,11003,11003220,1,0)",
+        [role],
+    )?;
+    env.game.case_unlock(1002)?;
+    for clue in [1002201, 1002202, 1002203] {
+        env.game.case_grant_clue(clue)?;
+    }
+    env.call("CS_CASE_DATA", json!({}))?;
+    env.call(
+        "CS_CASE_CLUE_PUT",
+        json!({"clues":[
+            {"clue_id":1002201},
+            {"clue_id":1002202},
+            {"clue_id":1002203}
+        ]}),
+    )?;
+    let mut case = env.game.case_read(1002)?.0;
+    case["finished_phase"] = json!(1002102);
+    if let Some(clues) = case["clue_status"].as_array_mut() {
+        for clue in clues {
+            if [1002201, 1002202, 1002203].contains(&i(clue, "clue_id")) {
+                clue["on_slot"] = json!(true);
+                clue["deduced"] = json!(false);
+            }
+        }
+    }
+    env.game.case_save(&case, true)?;
+    env.game.db()?.execute(
+        "DELETE FROM qy_unlock WHERE role=?1 AND kind='case_reminder' AND id=1002103",
+        [role],
+    )?;
+    env.game.db()?.execute(
+        "DELETE FROM qy_unlock WHERE role=?1 AND kind='case_stage_1002' AND id=1002103",
+        [role],
+    )?;
+    let data = env.call("CS_CASE_DATA", json!({}))?;
+    let processing = data[0]["processing_case"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["case_id"] == 1002))
+        .context("Case 1002 missing")?;
+    assert_eq!(processing["finished_phase"], 1002103);
+    assert!(env.game.case_finished_stage(1002, 1002103)?);
+    Ok(())
+}
+
