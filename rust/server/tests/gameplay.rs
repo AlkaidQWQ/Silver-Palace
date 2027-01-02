@@ -71,6 +71,7 @@ fn economic_grants_are_atomic_account_scoped_and_gacha_commits_exact_costs() -> 
         ssr: pool.ssr_pity - 1,
         sr: pool.sr_pity - 1,
         featured: 0,
+        featured_draws: 0,
     };
     let (reward, next) = qyokala_server::game::gacha::roll(pool, counters, |_| Ok(0))?;
     assert_eq!(reward.tier, "ssr");

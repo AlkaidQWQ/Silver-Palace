@@ -3429,3 +3429,94 @@ fn wanted_hotel_meta_credit_talent_shop_settlement_and_lock_picking() -> Result<
     assert_eq!(i(&info["info"]["pin_info"], "max_durability"), 100);
     Ok(())
 }
+#[test]
+fn beginner_gacha_pool_reports_official_fifty_draw_cap() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let info = env.reply(
+        "CS_Get_Pool_Info_Req",
+        json!({"pool_id": [4001]}),
+        "SC_Get_Pool_Info_Ack",
+    )?;
+    assert_eq!(i(&info, "result"), 0);
+    let pool = rows(&info, "pool_info")
+        .iter()
+        .find(|p| i(p, "pool_id") == 4001)
+        .context("beginner pool missing")?;
+    assert_eq!(i(pool, "ret"), 0);
+    assert_eq!(i(pool, "max_draw_count"), 50);
+    assert_eq!(i(pool, "accumulate_draw_count"), 0);
+    assert_eq!(i(pool, "mult_cost"), 8);
+    assert_eq!(i(pool, "ssr_trigger_left_draw"), 50);
+    let single = env.reply(
+        "CS_Do_Gacha_Req",
+        json!({"pool_id": 4001, "is_mult": false}),
+        "SC_Gacha_Result",
+    )?;
+    assert_ne!(i(&single, "result"), 0);
+    Ok(())
+}
+#[test]
+fn limited_rose_banner_features_hongqiangwei_with_official_pity() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let pool = env
+        .game
+        .content
+        .gacha
+        .pools
+        .get(&2002)
+        .context("limited rose pool missing")?;
+    assert_eq!(pool.featured_pity, 1);
+    assert_eq!(pool.featured_draw_pity, 100);
+    let featured = pool
+        .rewards
+        .iter()
+        .find(|r| r.item == 11051504)
+        .context("hongqiangwei missing")?;
+    assert!(featured.featured);
+    let ssr_weight: u32 = pool
+        .rewards
+        .iter()
+        .filter(|r| r.tier == "ssr")
+        .map(|r| r.weight)
+        .sum();
+    assert_eq!(featured.weight * 2, ssr_weight);
+
+    let forced = crate::game::gacha::roll(
+        pool,
+        crate::game::gacha::Counters {
+            total: 99,
+            ssr: 3,
+            sr: 3,
+            featured: 0,
+            featured_draws: 99,
+        },
+        |_| Ok(0),
+    )?;
+    assert_eq!(forced.0.item, 11051504);
+    assert_eq!(forced.1.featured_draws, 0);
+
+    let carried = crate::game::gacha::roll(
+        pool,
+        crate::game::gacha::Counters {
+            total: 80,
+            ssr: pool.ssr_pity - 1,
+            sr: 0,
+            featured: 1,
+            featured_draws: 80,
+        },
+        |_| Ok(0),
+    )?;
+    assert_eq!(carried.0.item, 11051504);
+
+    let info = env.reply(
+        "CS_Get_Pool_Info_Req",
+        json!({"pool_id": [2002]}),
+        "SC_Get_Pool_Info_Ack",
+    )?;
+    let listed = rows(&info, "pool_info")
+        .iter()
+        .find(|p| i(p, "pool_id") == 2002)
+        .context("limited rose pool info missing")?;
+    assert_eq!(i(listed, "ssrup_trigger_left_draw"), 100);
+    Ok(())
+}
