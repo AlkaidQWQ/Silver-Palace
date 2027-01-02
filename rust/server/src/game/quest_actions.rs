@@ -822,7 +822,6 @@ if !applied{self.db()?.execute("INSERT OR IGNORE INTO qy_savepoint VALUES(?1,?2)
             }
             out.extend(self.deliver_letters()?);
         }
-        out.extend(self.deliver_launch_mail()?);
         Ok(out)
     }
     pub(super) fn quest_lifecycle(&self, name: &str, r: &Value) -> Result<Option<Vec<Envelope>>> {
