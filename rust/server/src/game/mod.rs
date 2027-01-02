@@ -410,6 +410,7 @@ impl Application for Game {
                     replies.extend(self.deliver_overflow()?);
                 }
                 replies.extend(self.quest_pump()?);
+                replies.extend(self.refresh_unlocks()?);
             }
             let menu_updates = self.menu_updates(revision, &replies)?;
             replies.extend(menu_updates);

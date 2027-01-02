@@ -210,6 +210,18 @@ impl Game {
             .map(|id| json!({"feature_id":id,"is_read":read.contains(&id)}))
             .collect())
     }
+    pub(super) fn refresh_unlocks(&self) -> Result<Vec<Envelope>> {
+        let before = self.unlocks("feature")?;
+        let features = self.feature_data()?;
+        let after = self.unlocks("feature")?;
+        if before == after {
+            return Ok(Vec::new());
+        }
+        Ok(vec![self.r(
+            "SC_UNLOCK_FEATURE_UPDATE_NTF",
+            json!({"unlock_feature_list": features}),
+        )?])
+    }
     pub(super) fn progression(&self, name: &str, r: &Value) -> Result<Option<Vec<Envelope>>> {
         let out=match name{
         "CS_UNLOCK_DATA_GET"=>vec![self.r("SC_UNLOCK_DATA_GET",json!({"result":0,"unlock_condition_list":self.unlocks("condition")?,"unlock_feature_list":self.feature_data()?}))?],
