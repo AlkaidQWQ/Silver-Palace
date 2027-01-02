@@ -589,7 +589,16 @@ fn early_parallel_exit_restores_immutable_position_and_rejects_stale_coordinates
 fn case_ownership_clues_and_failed_compound_effect_are_durable() -> Result<()> {
     let mut env = TestGame::new()?;
     let game = &env.game;
-    assert!(game.case_unlock(1002)?.len() == 1);
+    let unlocked = game.case_unlock(1002)?;
+    assert_eq!(unlocked.len(), 2);
+    assert_eq!(
+        unlocked[0].command().ok(),
+        game.catalog().ids.get("SC_CASE_RECEIVE_NTF").copied()
+    );
+    assert_eq!(
+        unlocked[1].command().ok(),
+        game.catalog().ids.get("SC_CASE_UPDATE_NTF").copied()
+    );
     assert!(game.case_grant_clue(1002201)?.len() == 1);
     assert!(game.case_has_clue(1002201)?);
     assert!(game.case_grant_clue(1002201)?.is_empty());
@@ -627,6 +636,91 @@ fn case_ownership_clues_and_failed_compound_effect_are_durable() -> Result<()> {
     assert!(env.game.case_has_clue(1002201)?);
     Ok(())
 }
+#[test]
+fn case_unlock_advances_free_auto_stages_and_accepts_clue_frames() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let unlocked = env.game.case_unlock(1002)?;
+    assert_eq!(
+        unlocked[0].command().ok(),
+        env.game.catalog().ids.get("SC_CASE_RECEIVE_NTF").copied()
+    );
+    let data = env.call("CS_CASE_DATA", json!({}))?;
+    assert_eq!(data[0]["processing_case"][0]["case_id"], 1002);
+    assert_eq!(data[0]["processing_case"][0]["finished_phase"], 1002102);
+    for clue in [1002201, 1002202, 1002203] {
+        assert_eq!(env.game.case_grant_clue(clue)?.len(), 1);
+    }
+    let put = env.call(
+        "CS_CASE_CLUE_PUT",
+        json!({"clues":[
+            {"clue_id":1002201,"node_id":0},
+            {"clue_id":1002202,"node_id":0},
+            {"clue_id":1002203,"node_id":0}
+        ]}),
+    )?;
+    assert_eq!(put[0]["result"], 0);
+    assert_eq!(put[0]["finished_phase"], 1002103);
+    let placed = put[0]["clues"].as_array().unwrap();
+    assert_eq!(placed.len(), 3);
+    for (index, clue) in [1002201, 1002202, 1002203].into_iter().enumerate() {
+        assert_eq!(placed[index]["clue_id"], clue);
+        assert_eq!(placed[index]["node_id"], clue);
+        assert_eq!(placed[index]["on_slot"], true);
+        assert_eq!(placed[index]["deduced"], true);
+    }
+    assert_eq!(put[1]["processing_case"]["finished_phase"], 1002103);
+    // An older save stuck at phase 0 is repaired by the next case query.
+    let stuck = json!({"case_id":1002,"finished_phase":0,"clue_status":[{"clue_id":1002201,"on_slot":false,"node_id":0,"gain_time":0,"deduced":false}]});
+    let blob = env.game.catalog().encode("msg.ProcessingCase", &stuck)?;
+    env.game.db()?.execute(
+        "UPDATE qy_case SET data=?1 WHERE role=?2 AND id=1002",
+        params![blob, env.game.role()?],
+    )?;
+    let repaired = env.call("CS_CASE_DATA", json!({}))?;
+    assert_eq!(repaired[0]["processing_case"][0]["finished_phase"], 1002102);
+    Ok(())
+}
+#[test]
+fn board_task_step_unlocks_functional_npc_condition() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let role = env.game.role()?;
+    env.game.db()?.execute("DELETE FROM offline_quest_action", [])?;
+    env.game.db()?.execute("DELETE FROM offline_quest", [])?;
+    env.game.db()?.execute(
+        "INSERT INTO offline_quest VALUES(?1,1,11003,11003222,1,0)",
+        [role],
+    )?;
+    assert!(env.game.unlock_conditions()?.contains(&302002101));
+    let initial = env.call("CS_UNLOCK_DATA_GET", json!({}))?;
+    assert_eq!(initial[0]["result"], 0);
+    assert!(
+        initial[0]["unlock_condition_list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == 302002101)
+    );
+    // A later state change pushes the full unlocked condition list.
+    env.game.db()?.execute(
+        "DELETE FROM qy_unlock WHERE role=?1 AND kind='condition' AND id=302002101",
+        [role],
+    )?;
+    let world = i(&env.game.content.table("catalog", "c_worlddata")[0], "ID");
+    let tracked = env.call(
+        "CS_TASK_TRACK_REQ",
+        json!({"world_map_id":world,"task":{"task_type":1,"task_id":11003}}),
+    )?;
+    assert_eq!(tracked[0]["result"], 0);
+    assert!(
+        tracked.iter().skip(1).any(|v| {
+            v["unlock_condition_list"]
+                .as_array()
+                .is_some_and(|l| l.iter().any(|id| id == 302002101))
+        }),
+        "{tracked:?}"
+    );
+    Ok(())
+}
 
 #[test]
 fn native_bot_bulk_grant_is_idempotent_and_all_new_menu_queries_encode() -> Result<()> {
@@ -634,8 +728,14 @@ fn native_bot_bulk_grant_is_idempotent_and_all_new_menu_queries_encode() -> Resu
     let request = json!({"peer_role_id":1,"msg_type":1,"content":"/give all"});
     let replies = env.call("CS_CHAT_SEND_MSG", request.clone())?;
     assert_eq!(replies[0]["result"], 0);
-    let text = replies.last().unwrap()["msg"]["content"].as_str().unwrap();
-    assert!(text.contains("item IDs updated"), "{text}");
+    let texts: Vec<_> = replies
+        .iter()
+        .filter_map(|r| r["msg"]["content"].as_str())
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("item IDs updated")),
+        "{texts:?}"
+    );
     let before = env
         .game
         .db()?
@@ -643,8 +743,14 @@ fn native_bot_bulk_grant_is_idempotent_and_all_new_menu_queries_encode() -> Resu
             r.get::<_, i64>(0)
         })?;
     let repeated = env.call("CS_CHAT_SEND_MSG", request)?;
-    let text = repeated.last().unwrap()["msg"]["content"].as_str().unwrap();
-    assert!(text.contains("0 item IDs updated"), "{text}");
+    let texts: Vec<_> = repeated
+        .iter()
+        .filter_map(|r| r["msg"]["content"].as_str())
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("0 item IDs updated")),
+        "{texts:?}"
+    );
     assert_eq!(
         before,
         env.game
