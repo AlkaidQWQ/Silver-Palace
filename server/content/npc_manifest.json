@@ -1,6 +1,6 @@
 {
   "client_sha256": "a100d60c3fd46452060778bcb6931c290382a3a83080717ee4e717eebcda0b45",
-  "npc_sha256": "9318de5c44488f61f9ff9d9ff549327f27c5de24a9cb33d3e3e20e0e1f5f0f42",
+  "npc_sha256": "0977cef3749db3dd56f5723ff370c8161e14352212abd7bfc8ed21245bc481d1",
   "scope": "Functional NPC positions/rotations for the composite P_FunctionalNPCTable; see npc.json scope.",
   "sources": [
     {

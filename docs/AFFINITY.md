@@ -122,9 +122,14 @@ gift value is rejected **before any item, experience or quota is consumed**.
 This boundary is a local guard, not a claim about official return-gift behavior.
 No replacement drop distribution is invented.
 
-Assistants, activity-event affinity, stage-break behavior and efficiency
-bonuses remain incomplete. Their presence in client metadata does not make
-them implemented gameplay.
+Assistant slot assignment persists on `CS_REQ_AFFINITY_ASSISTANT`. After a
+successful `CS_FIN_ENTER_MAP`, the server also pushes
+`SC_AFFINITY_INFO_UPDATE_NTF` so the client has current `assistant_pos`
+values. The client creates those assistants only after AssistantArea
+`24010001` Loads, so that NPC is served at the authored agency save point.
+Activity-event affinity, stage-break behavior and efficiency bonuses remain
+incomplete. Their presence in client metadata does not make them implemented
+gameplay.
 
 ## Storage and diagnostics
 
