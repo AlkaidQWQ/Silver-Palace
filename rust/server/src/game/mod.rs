@@ -24,6 +24,7 @@ pub mod gacha;
 mod graphic_guides;
 mod guides;
 mod letters;
+mod mail;
 mod milestones;
 pub mod motives;
 mod npcs;
@@ -332,6 +333,9 @@ impl Game {
             return Ok(replies);
         }
         if let Some(replies) = self.letters(name, request)? {
+            return Ok(replies);
+        }
+        if let Some(replies) = self.mail(name, request)? {
             return Ok(replies);
         }
         if let Some(replies) = self.cases(name, request)? {
