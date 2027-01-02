@@ -352,6 +352,9 @@ try {
     若 server.json 单独双击使用，端口请同步修改 server.json。
 - "prepare_mode"："auto"（默认，仅清单缺失或归档变化时自动准备）/ "always" / "off"。
 - "manage_launcher_junction"：是否维护 LauncherSDK 目录联接（默认 true，安全处理真实目录）。
+- "display_version"：可选，登录界面"版本号"的显示文本。
+    游戏包体 Version.ini 固定为 1.0.1.0（内容更新不改包体版本，官方靠热更流程刷新显示），
+    本客户端离线跳过热更，默认会显示 1.0.1.0；填写如 "1.0.1.26" 让登录界面跟随资源版本，留空 "" 显示原始值。
 
 三、服务端配置 server.json
 -------------------------

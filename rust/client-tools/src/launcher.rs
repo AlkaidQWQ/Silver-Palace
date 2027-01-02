@@ -57,6 +57,7 @@ pub struct LauncherConfig {
     pub manage_launcher_junction: bool,
     pub prepare_mode: String,
     pub allow_installed_fallback: bool,
+    pub display_version: String,
 }
 
 impl Default for LauncherConfig {
@@ -78,6 +79,7 @@ impl Default for LauncherConfig {
             manage_launcher_junction: default_true(),
             prepare_mode: default_prepare_mode(),
             allow_installed_fallback: false,
+            display_version: String::new(),
         }
     }
 }
@@ -867,14 +869,26 @@ fn run_installed_prepare(install: &Path, bridge_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn write_bridge_ini(bridge_dir: &Path, http_port: u16) -> Result<()> {
+pub fn write_bridge_ini(bridge_dir: &Path, http_port: u16, display_version: &str) -> Result<()> {
     ensure!(
         (1..=65535).contains(&http_port),
         "http_port 无效: {http_port}"
     );
+    let display = display_version.trim();
+    if !display.is_empty() {
+        ensure!(
+            display.len() <= 64 && !display.chars().any(|c| c.is_control() || c == ';'),
+            "display_version 无效: {display}"
+        );
+    }
     fs::create_dir_all(bridge_dir)?;
     let ini = bridge_dir.join("Qyokala.ClientBridge.ini");
-    fs::write(&ini, format!("[LocalServer]\r\nHttpPort={http_port}\r\n"))?;
+    let text = if display.is_empty() {
+        format!("[LocalServer]\r\nHttpPort={http_port}\r\n")
+    } else {
+        format!("[LocalServer]\r\nHttpPort={http_port}\r\nDisplayVersion={display}\r\n")
+    };
+    fs::write(&ini, text)?;
     Ok(())
 }
 
