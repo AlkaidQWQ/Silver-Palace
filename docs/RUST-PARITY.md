@@ -11,7 +11,7 @@ mechanic or a playable campaign.
 | --- | --- |
 | HTTP/accounts | Direct Hyper HTTP/1.1, bootstrap, announcements, account/profile API, one-action browser UI, isolated authenticated gacha history |
 | Native transport | X25519/BLAKE2b/AES-GCM, TCP ordering, heartbeat clock, authenticated UDP, replay protection, resumable generations, cleanup |
-| Economy | Transactional stack/currency aliases, fixed drops, consumables, recipes/crafting, rewards/receipts, equipment/Motive instances, cosmetics, furniture and creature ownership |
+| Economy | Transactional stack/currency aliases, fixed drops, consumables, recipes/crafting, rewards/receipts, equipment/Motive instances, cosmetics, furniture and creature ownership. Successful `grant_assets` also emits `SC_AWARD_SHOW_NTF`, except gacha rewards that already use `SC_PRECIOUS_AWARD_SHOW_NTF`. |
 | Gacha | Configurable local probabilities/costs/pity, schedule/limits, duplicate conversion, durable overflow, rebates, self-selection, persistent draw history |
 | Character/Motive progression | Character levels/breakthrough, Motive Amplify/refinement/breakthrough/decomposition, slot swaps/locks/skins, talent/constellation and combined attributes; worn equipment refine levels (`P_MainEquipmentRefineTable` curves) and main-equipment enchant slots (`P_MainEquipmentEnchantTable`/`P_MainEquipmentEnchantLvTable`) are folded into the attribute pipeline (`equipment_modifiers` content domain) |
 | Combat | Native encounter identity/UID/seed, encrypted attribute groups, verified temporary story profiles, result validation and cleanup |
