@@ -3429,3 +3429,164 @@ fn wanted_hotel_meta_credit_talent_shop_settlement_and_lock_picking() -> Result<
     assert_eq!(i(&info["info"]["pin_info"], "max_durability"), 100);
     Ok(())
 }
+#[test]
+fn mailbox_claim_grants_attachments() -> Result<()> {
+    let mut env = TestGame::new()?;
+    env.game.unlock("feature", 17)?;
+    let listed = env.reply(
+        "CS_MAIL_GET_LIST",
+        json!({"from_mail_id": 0, "count": -1}),
+        "SC_MAIL_GET_LIST",
+    )?;
+    assert_eq!(listed["count"], -1);
+    assert_eq!(listed["mails"].as_array().map(Vec::len), Some(4));
+    let first = &listed["mails"][0];
+    assert!(i(first, "expire_time") > crate::now() as i64);
+    let contents = rows(first, "contents");
+    assert_eq!(contents.len(), 1);
+    let title = contents[0]["title"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            String::from_utf8(
+                contents[0]["title"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| n.as_u64().and_then(|b| u8::try_from(b).ok()))
+                    .collect(),
+            )
+            .unwrap_or_default()
+        });
+    assert!(!title.is_empty(), "mail title missing: {first}");
+    let language = contents[0]["language"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            String::from_utf8(
+                contents[0]["language"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| n.as_u64().and_then(|b| u8::try_from(b).ok()))
+                    .collect(),
+            )
+            .unwrap_or_default()
+        });
+    assert_eq!(language, "zh_CN");
+    let before = env.game.owned(21100001)?;
+    let replies = env.call("CS_MAIL_RECV_ATTACHMENTS", json!({"mail_id": 1}))?;
+    let claim = replies
+        .iter()
+        .find(|r| r.get("mail_id") == Some(&json!(1)) && r.get("result").is_some())
+        .context("Mail claim reply missing")?;
+    assert_eq!(claim["result"], 0);
+    assert_eq!(env.game.owned(21100001)?, before + 2800);
+    let again = env.reply(
+        "CS_MAIL_RECV_ATTACHMENTS",
+        json!({"mail_id": 1}),
+        "SC_MAIL_RECV_ATTACHMENTS",
+    )?;
+    assert_ne!(again["result"], 0);
+    assert_eq!(env.game.owned(21100001)?, before + 2800);
+    Ok(())
+}
+#[test]
+fn mailbox_claimed_launch_mails_receive_80x_topup() -> Result<()> {
+    let mut env = TestGame::new()?;
+    env.game.unlock("feature", 17)?;
+    let role = env.game.role()?;
+    let mail_type = i64::from(
+        env.game
+            .content
+            .enum_value("EMailType", "ENM_MAIL_TYPE_SYS")?,
+    );
+    let now = crate::now() as i64;
+    let expire = now + 3650 * 24 * 3600;
+    let claimed = [
+        (
+            1,
+            vec![(11051011, 1), (21100001, 35), (1, 80_000), (11201003, 10)],
+        ),
+        (2, vec![(21100002, 20), (21100005, 10)]),
+        (
+            3,
+            vec![
+                (60200001, 1),
+                (60200002, 1),
+                (21100002, 10),
+                (21100001, 10),
+                (21100005, 10),
+            ],
+        ),
+        (4, vec![(770002, 100), (21308001, 10)]),
+    ];
+    for (mail_id, items) in claimed {
+        let data = json!({
+            "mail_id": mail_id,
+            "important": true,
+            "items": items.iter().map(|(item, count)| json!({"item_id": item, "count": count})).collect::<Vec<_>>(),
+            "open": true,
+            "time": now,
+            "template_id": 0,
+            "has_rcv_attach": true,
+            "type": mail_type,
+            "expire_time": expire,
+            "contents": [{
+                "language": "zh_CN",
+                "title": "claimed",
+                "from": "ops",
+                "content": "claimed"
+            }]
+        });
+        let encoded = env.game.catalog().encode("msg.MailData", &data)?;
+        env.game.db()?.execute(
+            "INSERT INTO qy_mail(role,mail_id,data) VALUES(?1,?2,?3)",
+            params![role, mail_id, encoded],
+        )?;
+    }
+    env.game.db()?.execute(
+        "INSERT INTO qy_reward_receipt(role,source,reward,state,detail) VALUES(?1,'mail:launch',0,'granted','claimed 1x')",
+        [role],
+    )?;
+    let tickets_before = env.game.owned(21100001)?;
+    let gold_before = env.game.owned(1)?;
+    let listed = env.reply(
+        "CS_MAIL_GET_LIST",
+        json!({"from_mail_id": 0, "count": -1}),
+        "SC_MAIL_GET_LIST",
+    )?;
+    assert_eq!(listed["mails"].as_array().map(Vec::len), Some(5));
+    let topup = listed["mails"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|mail| i(mail, "mail_id") == 5)
+        .context("80x top-up mail missing")?;
+    let items = rows(topup, "items");
+    let amount = |item_id: i64| {
+        items
+            .iter()
+            .find(|item| i(item, "item_id") == item_id)
+            .map(|item| i(item, "count"))
+            .unwrap_or(0)
+    };
+    assert_eq!(amount(21100001), 3555);
+    assert_eq!(amount(1), 6_320_000);
+    assert_eq!(amount(21100002), 2370);
+    assert_eq!(amount(21100005), 1580);
+    assert_eq!(amount(11201003), 790);
+    assert_eq!(amount(60200001), 79);
+    assert_eq!(amount(770002), 7900);
+    assert_eq!(amount(21308001), 790);
+    assert_eq!(amount(11051011), 0);
+    let replies = env.call("CS_MAIL_RECV_ATTACHMENTS", json!({"mail_id": 5}))?;
+    let claim = replies
+        .iter()
+        .find(|r| r.get("mail_id") == Some(&json!(5)) && r.get("result").is_some())
+        .context("Top-up claim reply missing")?;
+    assert_eq!(claim["result"], 0);
+    assert_eq!(env.game.owned(21100001)?, tickets_before + 3555);
+    assert_eq!(env.game.owned(1)?, gold_before + 6_320_000);
+    Ok(())
+}
