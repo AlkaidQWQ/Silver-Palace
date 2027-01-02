@@ -1,8 +1,17 @@
 {
   "client_sha256": "a100d60c3fd46452060778bcb6931c290382a3a83080717ee4e717eebcda0b45",
   "scope": "Build-matched functional NPC positions and rotations for the composite P_FunctionalNPCTable (P_FunctionalNPCTable_Main, P_FunctionalNPC_Com, P_FunctionalNPCTable_QD, P_FunctionalNPC_Com_QD) served by CS_NPC_POS_REQ and CS_NPC_POS_BY_ID_REQ.",
-  "provenance": "Main and QD rows are copied from the 1.0.1.21 client tables SilverPalace_Data/BinData/p_functionalnpctable_main.json and p_functionalnpctable_qd.json (DataTableFallback composite P_FunctionalNPCTable). Com/Com_QD rows come from the client tables and carry no Position/Rotation there; the server must supply them. Local positions in p_functionalnpc_com for quest-targeted NormalConversationNPCs are anchored to the authored NavNPCID nav_point in c_taskactionsuitable (see local_com_positions). Position.items and Rotation.items hold [type, x, y, z] floats; served as Vector3Int fixed-point x100 per cs_npc.proto. Rows without Position/Rotation are not served.",
+  "provenance": "Main and QD rows are copied from the 1.0.1.21 client tables SilverPalace_Data/BinData/p_functionalnpctable_main.json and p_functionalnpctable_qd.json (DataTableFallback composite P_FunctionalNPCTable). Com/Com_QD rows come from the client tables and carry no Position/Rotation there; the server must supply them. Local positions in p_functionalnpc_com for quest-targeted NormalConversationNPCs are anchored to the authored NavNPCID nav_point in c_taskactionsuitable (see local_com_positions). AssistantArea 24010001 uses the authored agency save-point floor so the client can Load the area and spawn assistants. Position.items and Rotation.items hold [type, x, y, z] floats; served as Vector3Int fixed-point x100 per cs_npc.proto. Rows without Position/Rotation are not served.",
   "local_com_positions": {
+    "24010001": {
+      "pos": [
+        "132380.05",
+        "31836.88",
+        "32332.97"
+      ],
+      "yaw": "0.00",
+      "source": "AssistantArea 24010001 has no client-side coordinates. The client only sets bCanCreateAssistant after this NPC Loads. Position is the authored agency save point 12020016 on map 100001001001 floor 1"
+    },
     "17010100": {
       "pos": [
         "139826.13",
@@ -13447,6 +13456,22 @@
       {
         "ID": 24010001,
         "MapID": 100001001001,
+        "Position": {
+          "items": [
+            "FVector",
+            "132380.05",
+            "31836.88",
+            "32332.97"
+          ]
+        },
+        "Rotation": {
+          "items": [
+            "FRotator",
+            "0.00",
+            "0.00",
+            "0.00"
+          ]
+        },
         "Type": 109,
         "TemplateID": 1001002,
         "NPCInfoID": 0,

@@ -986,6 +986,7 @@ impl Game {
             let mut out = vec![reply];
             out.extend(changed);
             out.extend(arrived);
+            out.push(self.r("SC_AFFINITY_INFO_UPDATE_NTF", self.affinity_snapshot()?)?);
             Ok(out)
         })();
         match operation {

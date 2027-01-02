@@ -1474,6 +1474,32 @@ fn functional_npc_positions_serve_map_and_id_queries_in_fixed_point() -> Result<
     )?;
     assert_eq!(i(&unknown, "result"), 0);
     assert!(rows(&unknown, "npcs").is_empty());
+
+    // AssistantArea 24010001 has no client-side coordinates. The client only
+    // creates affinity assistants after this NPC Loads, which requires a
+    // served position. Quest 41012 needs character 1004 in the agency.
+    let area = env.reply(
+        "CS_NPC_POS_BY_ID_REQ",
+        json!({"npc_ids": [24010001i64]}),
+        "SC_NPC_POS_BY_ID_RES",
+    )?;
+    assert_eq!(i(&area, "result"), 0);
+    let area_npcs = rows(&area, "npcs");
+    assert_eq!(area_npcs.len(), 1);
+    assert_eq!(i(&area_npcs[0], "id"), 24010001);
+    assert_eq!(i(&area_npcs[0]["pos"], "x"), 13_238_005);
+    assert_eq!(i(&area_npcs[0]["pos"], "y"), 3_183_688);
+    assert_eq!(i(&area_npcs[0]["pos"], "z"), 3_233_297);
+    assert_eq!(i(&area_npcs[0]["rot"], "x"), 0);
+    assert_eq!(i(&area_npcs[0]["rot"], "y"), 0);
+    assert_eq!(i(&area_npcs[0]["rot"], "z"), 0);
+    let agency = env.reply(
+        "CS_NPC_POS_REQ",
+        json!({"map_ids": [100001001001i64]}),
+        "SC_NPC_POS_RES",
+    )?;
+    assert_eq!(i(&agency, "result"), 0);
+    assert!(rows(&agency, "npcs").iter().any(|n| i(n, "id") == 24010001));
     Ok(())
 }
 
