@@ -365,11 +365,13 @@ impl Game {
         )?;
         self.economic_tx(|| {
             let mut changes = Vec::new();
+            let mut awards = Vec::new();
             for &(item, count) in items {
                 check(
                     (1..=1_000_000).contains(&count),
                     "Asset quantity outside bound",
                 )?;
+                let before = self.owned(item)?;
                 self.grant_core(
                     item,
                     count,
@@ -379,8 +381,27 @@ impl Game {
                     &mut HashSet::new(),
                     0,
                 )?;
+                awards.push(json!({
+                    "item_id": item,
+                    "item_count": count,
+                    "is_new": before == 0
+                }));
             }
-            self.batch(changes)
+            let mut out = self.batch(changes)?;
+            let gacha_reward = self
+                .content
+                .enum_value("EnmItemReason", "ENM_ITEM_CHANGE_GACHA_REWARD")?;
+            if !awards.is_empty() && reason != gacha_reward {
+                out.push(self.r(
+                    "SC_AWARD_SHOW_NTF",
+                    json!({
+                        "items": awards,
+                        "type": self.content.enum_value("EnmAwardShowType", "ENM_AST_MIDDLE")?,
+                        "source": reason
+                    }),
+                )?);
+            }
+            Ok(out)
         })
     }
     #[expect(

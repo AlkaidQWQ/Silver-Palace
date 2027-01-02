@@ -3429,3 +3429,45 @@ fn wanted_hotel_meta_credit_talent_shop_settlement_and_lock_picking() -> Result<
     assert_eq!(i(&info["info"]["pin_info"], "max_durability"), 100);
     Ok(())
 }
+fn grant_assets_emits_middle_award_show_except_gacha_reward() -> Result<()> {
+    let env = TestGame::new()?;
+    let reason = env
+        .game
+        .content
+        .enum_value("EnmItemReason", "ENM_ITEM_CHANGE_GM")?;
+    let replies = env
+        .game
+        .grant_assets(&[(11201003, 1)], "test:award-show", reason)?;
+    let names = replies
+        .iter()
+        .map(|e| {
+            env.game
+                .catalog()
+                .commands
+                .get(&e.command()?)
+                .map(|c| c.name.clone())
+                .context("Unknown command")
+        })
+        .collect::<Result<Vec<_>>>()?;
+    assert!(names.iter().any(|n| n == "SC_AWARD_SHOW_NTF"), "{names:?}");
+    let gacha = env
+        .game
+        .content
+        .enum_value("EnmItemReason", "ENM_ITEM_CHANGE_GACHA_REWARD")?;
+    let replies = env
+        .game
+        .grant_assets(&[(21100001, 1)], "test:gacha-award", gacha)?;
+    let names = replies
+        .iter()
+        .map(|e| {
+            env.game
+                .catalog()
+                .commands
+                .get(&e.command()?)
+                .map(|c| c.name.clone())
+                .context("Unknown command")
+        })
+        .collect::<Result<Vec<_>>>()?;
+    assert!(!names.iter().any(|n| n == "SC_AWARD_SHOW_NTF"), "{names:?}");
+    Ok(())
+}
