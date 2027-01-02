@@ -263,12 +263,13 @@ impl Game {
         reason: i32,
     ) -> Result<(String, Vec<Envelope>)> {
         self.economic_tx(||{
-        let mut changes=Vec::new();let mut updated=0usize;let mut gated=0usize;let mut definitions=self.content.table("catalog","p_itemtable").iter().collect::<Vec<_>>();definitions.sort_by_key(|r|i(r,"ID"));
+        let mut changes=Vec::new();let mut pending=Vec::new();let mut updated=0usize;let mut gated=0usize;let mut definitions=self.content.table("catalog","p_itemtable").iter().collect::<Vec<_>>();definitions.sort_by_key(|r|i(r,"ID"));
         for d in definitions{let id=i(d,"ID");let effect=i(d,"UseType");let included=match category{"characters"=>effect==self.effect("AddCharacter")&&flag(d,"AutoUse"),"weapons"=>[self.effect("AddEquipment"),self.effect("AddMotive")].contains(&effect),"currency"=>self.content.currency(id).is_some(),"costumes"=>[self.effect("AddCharacterSkin"),self.effect("AddVehicleSkin")].contains(&effect),_=>true};if !included{continue}
 if !self.supports_item(id){gated+=1;continue}
             let parameter=numbers(d,"Param").first().copied().unwrap_or(0);let amount=if self.content.currency(id).is_some(){(target.min(i(d,"HoldLimit"))-self.owned(id)?).max(0)}else if ["AddEquipment","AddMotive","AddHeadIcon","AddHeadFrame","AddTitle","AddProfileDecoration","AddCharacterSkin","AddVehicleSkin","ConvertFurniture","AddSilverCreature"].iter().any(|name|self.effect(name)==effect)||effect==self.effect("OpenBookUI")||effect==self.effect("AddCharacter")&&flag(d,"AutoUse"){i64::from(self.owned(id)?==0)}else if effect==self.effect("UnlockComposeRecipe")&&flag(d,"AutoUse"){i64::from(query(self.db()?,"SELECT 1 AS present FROM qy_recipe WHERE role=?1 AND recipe=?2",params![self.role()?,parameter])?.is_empty())}else if flag(d,"AutoUse")&&effect!=0{gated+=1;continue}else{(999.min(i(d,"HoldLimit"))-self.stack(id)?).max(0)};
-            if amount>0{changes.extend(self.grant_assets(&[(id,amount)],"gm:give-all",reason)?);updated+=1;}
+            if amount>0{pending.push((id,amount));updated+=1;}
         }
+        for chunk in pending.chunks(128){changes.extend(self.grant_assets(chunk,"gm:give-all",reason)?);}
         if ["all","costumes"].contains(&category){let mut skins=Vec::new();for s in rows(&self.content.systems["tables"],"p_motiveskintable"){if self.content.row("economy","p_motivetable",i(s,"MotiveID")).is_some()&&self.unlock("motive_skin",i(s,"ID"))?{skins.push(i(s,"ID"));}}
 if !skins.is_empty(){changes.push(self.r("SC_MOTIVE_SKIN_UNLOCK_NTF",json!({"unlocked_skin_ids":skins}))?);}}
         Ok((format!("Local admin /give all {category}: {updated} item IDs updated; {gated} automatic or unavailable effects gated. Currency target {target} per type; materials target 999, capped by authored holding limits. Quest completion is unchanged."),self.batch(changes)?))
