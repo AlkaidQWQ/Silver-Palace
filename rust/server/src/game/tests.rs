@@ -3429,3 +3429,30 @@ fn wanted_hotel_meta_credit_talent_shop_settlement_and_lock_picking() -> Result<
     assert_eq!(i(&info["info"]["pin_info"], "max_durability"), 100);
     Ok(())
 }
+#[test]
+fn local_money_charge_lists_packs_and_grants_first_bonus() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let listed = env.reply(
+        "CS_MONEY_CHARGE_GOODS_LIST_REQ",
+        json!({}),
+        "SC_MONEY_CHARGE_GOODS_LIST_RSP",
+    )?;
+    assert_eq!(i(&listed, "result"), 0);
+    let pack = rows(&listed, "goods_list")
+        .iter()
+        .find(|g| i(g, "id") == 1001)
+        .context("money charge pack missing")?;
+    assert_eq!(pack["is_first_charge"], true);
+    let before = env.game.owned(770001)?;
+    let charged = env.call(
+        "CS_CHARGE_GOODS_ORDER",
+        json!({"goods_id": 100001, "request_id": 11}),
+    )?;
+    let order = charged
+        .iter()
+        .find(|r| r.get("request_id").is_some() && r.get("goods_id") == Some(&json!(100001)))
+        .context("charge order reply missing")?;
+    assert_eq!(i(order, "result"), 0);
+    assert_eq!(env.game.owned(770001)?, before + 120);
+    Ok(())
+}
