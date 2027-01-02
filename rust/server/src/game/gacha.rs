@@ -31,6 +31,8 @@ pub struct Pool {
     pub ssr_pity: i64,
     pub sr_pity: i64,
     pub featured_pity: i64,
+    #[serde(default)]
+    pub featured_draw_pity: i64,
     pub start: i64,
     pub end: i64,
     pub daily_limit: i64,
@@ -53,6 +55,7 @@ pub struct Counters {
     pub ssr: i64,
     pub sr: i64,
     pub featured: i64,
+    pub featured_draws: i64,
 }
 impl Rules {
     pub fn load(content: &Content, path: &std::path::Path) -> Result<Self> {
@@ -93,6 +96,7 @@ impl Rules {
                     && (0..=10000).contains(&p.ssr_pity)
                     && (0..=10000).contains(&p.sr_pity)
                     && (0..=100).contains(&p.featured_pity)
+                    && (0..=10000).contains(&p.featured_draw_pity)
                     && p.start >= 0
                     && p.end >= 0
                     && (p.end == 0 || p.end > p.start)
@@ -156,7 +160,9 @@ impl Rules {
                         || p.rewards.iter().any(|r| r.tier == "sr" || r.tier == "ssr"))
                     && (p.featured_pity == 0
                         || p.ssr_pity > 0
-                            && p.rewards.iter().any(|r| r.tier == "ssr" && r.featured)),
+                            && p.rewards.iter().any(|r| r.tier == "ssr" && r.featured))
+                    && (p.featured_draw_pity == 0
+                        || p.rewards.iter().any(|r| r.tier == "ssr" && r.featured)),
                 "Invalid guarantee candidates"
             );
             ensure!(
@@ -196,7 +202,7 @@ pub fn roll<'a>(
 ) -> Result<(&'a Reward, Counters)> {
     ensure!(
         (0..i64::from(u32::MAX)).contains(&c.total)
-            && [c.ssr, c.sr, c.featured]
+            && [c.ssr, c.sr, c.featured, c.featured_draws]
                 .iter()
                 .all(|n| *n >= 0 && *n < i64::from(i32::MAX)),
         "Invalid gacha counters"
@@ -231,7 +237,14 @@ pub fn roll<'a>(
         anyhow::bail!("Uncovered weighted sample")
     };
     let mut reward = pick(&candidates)?;
-    if reward.tier == "ssr" && p.featured_pity > 0 && c.featured >= p.featured_pity {
+    if p.featured_draw_pity > 0 && c.featured_draws >= p.featured_draw_pity - 1 {
+        reward = pick(
+            &p.rewards
+                .iter()
+                .filter(|r| r.tier == "ssr" && r.featured)
+                .collect::<Vec<_>>(),
+        )?;
+    } else if reward.tier == "ssr" && p.featured_pity > 0 && c.featured >= p.featured_pity {
         reward = pick(
             &p.rewards
                 .iter()
@@ -251,6 +264,11 @@ pub fn roll<'a>(
             if reward.featured { 0 } else { c.featured + 1 }
         } else {
             c.featured
+        },
+        featured_draws: if reward.featured {
+            0
+        } else {
+            c.featured_draws + 1
         },
     };
     Ok((reward, next))
@@ -301,6 +319,75 @@ impl Game {
             .flatten()
             .any(|r| i(r, "ID") == id && i(r, "GachaTypeShare") == 5)
     }
+    fn gacha_share_id(&self, id: i64) -> i64 {
+        self.content
+            .systems["tables"]["c_gachatable"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| i(r, "ID") == id)
+            .map(|r| i(r, "GachaTypeShare"))
+            .unwrap_or(0)
+    }
+    fn gacha_share_pools(&self, id: i64) -> Vec<i64> {
+        let share = self.gacha_share_id(id);
+        if share != 3 && share != 4 {
+            return vec![id];
+        }
+        let mut ids: Vec<_> = self
+            .content
+            .systems["tables"]["c_gachatable"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| i(r, "GachaTypeShare") == share)
+            .map(|r| i(r, "ID"))
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+    fn gacha_featured_draws(&self, pool: &Pool) -> Result<i64> {
+        if pool.featured_draw_pity == 0 && !pool.rewards.iter().any(|r| r.featured) {
+            return Ok(0);
+        }
+        let pools = self.gacha_share_pools(pool.id);
+        let mut featured = HashMap::<i64, HashSet<i64>>::new();
+        for id in &pools {
+            if let Some(shared) = self.content.gacha.pools.get(id) {
+                featured.insert(
+                    *id,
+                    shared
+                        .rewards
+                        .iter()
+                        .filter(|r| r.featured)
+                        .map(|r| r.item)
+                        .collect(),
+                );
+            }
+        }
+        let placeholders = pools.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT pool,item FROM qy_gacha_draw WHERE role=?1 AND pool IN ({placeholders}) ORDER BY sequence"
+        );
+        let mut values: Vec<i64> = vec![self.role()?];
+        values.extend(pools.iter().copied());
+        let mut draws = 0;
+        let mut stmt = self.db()?.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(values), |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (drawn_pool, item) = row?;
+            draws += 1;
+            if featured
+                .get(&drawn_pool)
+                .is_some_and(|items| items.contains(&item))
+            {
+                draws = 0;
+            }
+        }
+        Ok(draws)
+    }
     fn pool_info(&self, id: i64) -> Result<Value> {
         let Some(p) = self.content.gacha.pools.get(&id) else {
             return Ok(
@@ -311,7 +398,7 @@ impl Game {
         let now = crate::now() as i64;
         let open = now >= p.start && (p.end == 0 || now < p.end);
         Ok(
-            json!({"ret":if open{0}else{self.catalog().code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?},"pool_id":id,"activity_id":p.activity,"currency_id":p.currencies,"single_cost":p.single_cost,"mult_cost":p.ten_cost,"start_time":p.start,"end_time":p.end,"daily_draw_limit":p.daily_limit,"max_draw_count":p.maximum_draws,"ssr_trigger_left_draw":if p.ssr_pity==0{0}else{(p.ssr_pity-i(&s,"ssr")).max(0)},"ssrup_trigger_left_draw":if p.featured_pity==0{0}else{((p.featured_pity-i(&s,"featured")+1)*p.ssr_pity-i(&s,"ssr")).max(0)},"accumulate_draw_count":i(&s,"total"),"take_rebate_max_draws":i(&s,"rebate"),"take_self_select_draws":p.self_select_draws,"is_take_self_select_reward":i(&s,"self_claimed")!=0,"self_select_item_list":p.self_select_items}),
+            json!({"ret":if open{0}else{self.catalog().code("ENM_TEXT_CMD_FORBIDDEN_BY_SERVER")?},"pool_id":id,"activity_id":p.activity,"currency_id":p.currencies,"single_cost":p.single_cost,"mult_cost":p.ten_cost,"start_time":p.start,"end_time":p.end,"daily_draw_limit":p.daily_limit,"max_draw_count":p.maximum_draws,"ssr_trigger_left_draw":if p.ssr_pity==0{0}else{(p.ssr_pity-i(&s,"ssr")).max(0)},"ssrup_trigger_left_draw":if p.featured_draw_pity>0{(p.featured_draw_pity-self.gacha_featured_draws(p)?).max(0)}else if p.featured_pity==0{0}else{((p.featured_pity-i(&s,"featured")+1)*p.ssr_pity-i(&s,"ssr")).max(0)},"accumulate_draw_count":i(&s,"total"),"take_rebate_max_draws":i(&s,"rebate"),"take_self_select_draws":p.self_select_draws,"is_take_self_select_reward":i(&s,"self_claimed")!=0,"self_select_item_list":p.self_select_items}),
         )
     }
     fn gacha_award(
@@ -426,7 +513,7 @@ if remaining==0{break}}
                 failed.set(self.catalog().code("ENM_TEXT_GACHA_COST_ERR")?);
                 check(remaining==0,"Insufficient gacha currency")?;let reason=self.content.enum_value("EnmItemReason","ENM_ITEM_CHANGE_GACHA_COST")?;for &(item,amount) in &paid{self.spend(item,amount,&format!("gacha:{id}"),reason,&mut changes)?;}
                 failed.set(self.catalog().code("ENM_TEXT_GACHA_DROP_ERR")?);
-                let mut counters=Counters{total:i(&s,"total"),ssr:i(&s,"ssr"),sr:i(&s,"sr"),featured:i(&s,"featured")};let mut awards=Vec::new();
+                let mut counters=Counters{total:i(&s,"total"),ssr:i(&s,"ssr"),sr:i(&s,"sr"),featured:i(&s,"featured"),featured_draws:self.gacha_featured_draws(pool)?};let mut awards=Vec::new();
                 for _ in 0..count{let (reward,next)=roll(pool,counters,random)?;counters=next;let award=self.gacha_award(reward,&format!("gacha:{id}"),self.content.enum_value("EnmItemReason","ENM_ITEM_CHANGE_GACHA_REWARD")?,&mut changes)?;
                     self.db()?.execute("INSERT INTO qy_gacha_draw(role,pool,item,tier,is_new,created) VALUES(?1,?2,?3,?4,?5,?6)",params![self.role()?,id,reward.item,reward.tier,i64::from(award["is_new"]==true),now])?;awards.push(award);
                 }

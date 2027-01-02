@@ -718,7 +718,7 @@
       "ten_cost": 10,
       "ssr_pity": 80,
       "sr_pity": 10,
-      "featured_pity": 0,
+      "featured_pity": 1,
       "start": 0,
       "end": 0,
       "daily_limit": 0,
@@ -727,9 +727,9 @@
       "rewards": [
         {
           "item": 11051501,
-          "weight": 6,
+          "weight": 90,
           "tier": "ssr",
-          "featured": false,
+          "featured": true,
           "duplicate": [
             {
               "item": 11801501,
@@ -739,7 +739,7 @@
         },
         {
           "item": 11051505,
-          "weight": 6,
+          "weight": 18,
           "tier": "ssr",
           "featured": false,
           "duplicate": [
@@ -751,7 +751,7 @@
         },
         {
           "item": 11051502,
-          "weight": 6,
+          "weight": 18,
           "tier": "ssr",
           "featured": false,
           "duplicate": [
@@ -763,7 +763,7 @@
         },
         {
           "item": 11051503,
-          "weight": 6,
+          "weight": 18,
           "tier": "ssr",
           "featured": false,
           "duplicate": [
@@ -775,7 +775,7 @@
         },
         {
           "item": 11051509,
-          "weight": 6,
+          "weight": 18,
           "tier": "ssr",
           "featured": false,
           "duplicate": [
@@ -787,7 +787,7 @@
         },
         {
           "item": 11051507,
-          "weight": 6,
+          "weight": 18,
           "tier": "ssr",
           "featured": false,
           "duplicate": [
@@ -799,7 +799,7 @@
         },
         {
           "item": 11041003,
-          "weight": 27,
+          "weight": 270,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -811,7 +811,7 @@
         },
         {
           "item": 11041004,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -823,7 +823,7 @@
         },
         {
           "item": 11041006,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -835,7 +835,7 @@
         },
         {
           "item": 11041007,
-          "weight": 27,
+          "weight": 270,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -847,7 +847,7 @@
         },
         {
           "item": 11051005,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -859,7 +859,7 @@
         },
         {
           "item": 11051008,
-          "weight": 27,
+          "weight": 270,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -871,7 +871,7 @@
         },
         {
           "item": 11051009,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -883,7 +883,7 @@
         },
         {
           "item": 11051016,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -895,7 +895,7 @@
         },
         {
           "item": 11051010,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -907,7 +907,7 @@
         },
         {
           "item": 11051011,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -919,7 +919,7 @@
         },
         {
           "item": 11051014,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -931,7 +931,7 @@
         },
         {
           "item": 11051013,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -943,126 +943,126 @@
         },
         {
           "item": 12034001,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12031001,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12035001,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12032001,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12036001,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12033001,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12033002,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12032002,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12034002,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12036002,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12035002,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12031002,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12031003,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12032003,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12033003,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12035003,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12036003,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12034003,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
@@ -1071,7 +1071,8 @@
       "rebates": [],
       "self_select_draws": 0,
       "self_select_items": [],
-      "evidence": "User-authorized Qyokala private-server local profile. Base weights: SSR 1%, SR 9%, R 90%; hard guarantees alter effective rates. Not official odds, scheduling, costs or duplicate amounts. Character duplicate: one build-authored awakening item."
+      "evidence": "Official limited-banner UP reconstructed from client rule text 1970032001/1970032002: featured 5-star 50% of SSR, 50/50 carry, 100-draw featured hard pity shared across 限时剧目; featured 4-star 50% of SR. Base tier rates remain the local 1/9/90 profile.",
+      "featured_draw_pity": 100
     },
     {
       "id": 3001,
@@ -1795,7 +1796,7 @@
       "ten_cost": 10,
       "ssr_pity": 80,
       "sr_pity": 10,
-      "featured_pity": 0,
+      "featured_pity": 1,
       "start": 0,
       "end": 0,
       "daily_limit": 0,
@@ -1804,9 +1805,9 @@
       "rewards": [
         {
           "item": 11051504,
-          "weight": 6,
+          "weight": 90,
           "tier": "ssr",
-          "featured": false,
+          "featured": true,
           "duplicate": [
             {
               "item": 11801504,
@@ -1816,7 +1817,7 @@
         },
         {
           "item": 11051505,
-          "weight": 6,
+          "weight": 18,
           "tier": "ssr",
           "featured": false,
           "duplicate": [
@@ -1828,7 +1829,7 @@
         },
         {
           "item": 11051502,
-          "weight": 6,
+          "weight": 18,
           "tier": "ssr",
           "featured": false,
           "duplicate": [
@@ -1840,7 +1841,7 @@
         },
         {
           "item": 11051503,
-          "weight": 6,
+          "weight": 18,
           "tier": "ssr",
           "featured": false,
           "duplicate": [
@@ -1852,7 +1853,7 @@
         },
         {
           "item": 11051509,
-          "weight": 6,
+          "weight": 18,
           "tier": "ssr",
           "featured": false,
           "duplicate": [
@@ -1864,7 +1865,7 @@
         },
         {
           "item": 11051507,
-          "weight": 6,
+          "weight": 18,
           "tier": "ssr",
           "featured": false,
           "duplicate": [
@@ -1876,7 +1877,7 @@
         },
         {
           "item": 11041003,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -1888,7 +1889,7 @@
         },
         {
           "item": 11041004,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -1900,7 +1901,7 @@
         },
         {
           "item": 11041006,
-          "weight": 27,
+          "weight": 270,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -1912,7 +1913,7 @@
         },
         {
           "item": 11041007,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -1924,7 +1925,7 @@
         },
         {
           "item": 11051005,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -1936,7 +1937,7 @@
         },
         {
           "item": 11051008,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -1948,7 +1949,7 @@
         },
         {
           "item": 11051009,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -1960,7 +1961,7 @@
         },
         {
           "item": 11051016,
-          "weight": 27,
+          "weight": 270,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -1972,7 +1973,7 @@
         },
         {
           "item": 11051010,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -1984,7 +1985,7 @@
         },
         {
           "item": 11051011,
-          "weight": 27,
+          "weight": 270,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -1996,7 +1997,7 @@
         },
         {
           "item": 11051014,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -2008,7 +2009,7 @@
         },
         {
           "item": 11051013,
-          "weight": 27,
+          "weight": 90,
           "tier": "sr",
           "featured": false,
           "duplicate": [
@@ -2020,126 +2021,126 @@
         },
         {
           "item": 12034001,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12031001,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12035001,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12032001,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12036001,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12033001,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12033002,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12032002,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12034002,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12036002,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12035002,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12031002,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12031003,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12032003,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12033003,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12035003,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12036003,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
         },
         {
           "item": 12034003,
-          "weight": 180,
+          "weight": 900,
           "tier": "r",
           "featured": false,
           "duplicate": []
@@ -2148,7 +2149,8 @@
       "rebates": [],
       "self_select_draws": 0,
       "self_select_items": [],
-      "evidence": "User-authorized Qyokala private-server local profile. Base weights: SSR 1%, SR 9%, R 90%; hard guarantees alter effective rates. Not official odds, scheduling, costs or duplicate amounts. Character duplicate: one build-authored awakening item."
+      "evidence": "Official limited-banner UP reconstructed from client rule text 1970032001/1970032002: featured 5-star 50% of SSR, 50/50 carry, 100-draw featured hard pity shared across 限时剧目; featured 4-star 50% of SR. Base tier rates remain the local 1/9/90 profile.",
+      "featured_draw_pity": 100
     },
     {
       "id": 3002,
