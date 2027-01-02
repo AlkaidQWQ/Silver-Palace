@@ -634,7 +634,11 @@ fn native_bot_bulk_grant_is_idempotent_and_all_new_menu_queries_encode() -> Resu
     let request = json!({"peer_role_id":1,"msg_type":1,"content":"/give all"});
     let replies = env.call("CS_CHAT_SEND_MSG", request.clone())?;
     assert_eq!(replies[0]["result"], 0);
-    let text = replies.last().unwrap()["msg"]["content"].as_str().unwrap();
+    let text = replies
+        .iter()
+        .rev()
+        .find_map(|reply| reply["msg"]["content"].as_str())
+        .context("GM chat reply missing")?;
     assert!(text.contains("item IDs updated"), "{text}");
     let before = env
         .game
@@ -643,7 +647,11 @@ fn native_bot_bulk_grant_is_idempotent_and_all_new_menu_queries_encode() -> Resu
             r.get::<_, i64>(0)
         })?;
     let repeated = env.call("CS_CHAT_SEND_MSG", request)?;
-    let text = repeated.last().unwrap()["msg"]["content"].as_str().unwrap();
+    let text = repeated
+        .iter()
+        .rev()
+        .find_map(|reply| reply["msg"]["content"].as_str())
+        .context("GM chat reply missing")?;
     assert!(text.contains("0 item IDs updated"), "{text}");
     assert_eq!(
         before,
