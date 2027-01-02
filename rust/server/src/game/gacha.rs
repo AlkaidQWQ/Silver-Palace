@@ -293,6 +293,14 @@ impl Game {
         .next()
         .unwrap_or(json!({})))
     }
+    fn gacha_newbie(&self, id: i64) -> bool {
+        self.content
+            .systems["tables"]["c_gachatable"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|r| i(r, "ID") == id && i(r, "GachaTypeShare") == 5)
+    }
     fn pool_info(&self, id: i64) -> Result<Value> {
         let Some(p) = self.content.gacha.pools.get(&id) else {
             return Ok(
@@ -409,7 +417,7 @@ impl Game {
             self.db()?.execute("INSERT OR IGNORE INTO qy_gacha_state(role,pool,total,ssr,sr,featured,day,daily) VALUES(?1,?2,0,0,0,0,?3,0)",params![self.role()?,id,today])?;let s=self.gacha_state(id)?;let mut changes=Vec::new();
             if name=="CS_Do_Gacha_Req"{
                 failed.set(self.catalog().code("ENM_TEXT_GACHA_TIME_ERR")?);
-                check(now>=pool.start&&(pool.end==0||now<pool.end),"Gacha schedule closed")?;let count=if request["is_mult"]==true{10}else{1};let daily=if s["day"]==today{i(&s,"daily")}else{0};
+                check(now>=pool.start&&(pool.end==0||now<pool.end),"Gacha schedule closed")?;let count=if request["is_mult"]==true{10}else{1};failed.set(self.invalid()?);check(count==10||!self.gacha_newbie(id),"Newbie gacha only supports ten-pulls")?;let daily=if s["day"]==today{i(&s,"daily")}else{0};
                 failed.set(self.catalog().code("ENM_TEXT_GACHA_DAILY_LIMIT")?);
                 check((pool.daily_limit==0||count<=pool.daily_limit-daily)&&(pool.maximum_draws==0||count<=pool.maximum_draws-i(&s,"total"))&&count<=i64::from(u32::MAX)-i(&s,"total"),"Gacha draw limit reached")?;
                 let mut remaining=if count==10{pool.ten_cost}else{pool.single_cost};let mut units=HashSet::new();let mut paid=Vec::new();

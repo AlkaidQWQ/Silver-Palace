@@ -3429,3 +3429,29 @@ fn wanted_hotel_meta_credit_talent_shop_settlement_and_lock_picking() -> Result<
     assert_eq!(i(&info["info"]["pin_info"], "max_durability"), 100);
     Ok(())
 }
+#[test]
+fn beginner_gacha_pool_reports_official_fifty_draw_cap() -> Result<()> {
+    let mut env = TestGame::new()?;
+    let info = env.reply(
+        "CS_Get_Pool_Info_Req",
+        json!({"pool_id": [4001]}),
+        "SC_Get_Pool_Info_Ack",
+    )?;
+    assert_eq!(i(&info, "result"), 0);
+    let pool = rows(&info, "pool_info")
+        .iter()
+        .find(|p| i(p, "pool_id") == 4001)
+        .context("beginner pool missing")?;
+    assert_eq!(i(pool, "ret"), 0);
+    assert_eq!(i(pool, "max_draw_count"), 50);
+    assert_eq!(i(pool, "accumulate_draw_count"), 0);
+    assert_eq!(i(pool, "mult_cost"), 8);
+    assert_eq!(i(pool, "ssr_trigger_left_draw"), 50);
+    let single = env.reply(
+        "CS_Do_Gacha_Req",
+        json!({"pool_id": 4001, "is_mult": false}),
+        "SC_Gacha_Result",
+    )?;
+    assert_ne!(i(&single, "result"), 0);
+    Ok(())
+}

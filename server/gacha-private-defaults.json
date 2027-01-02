@@ -7,7 +7,7 @@
       "id": 1001,
       "activity": 0,
       "currencies": [
-        21100002
+        21100001
       ],
       "single_cost": 1,
       "ten_cost": 10,
@@ -360,7 +360,7 @@
       "id": 1002,
       "activity": 0,
       "currencies": [
-        21100002
+        21100001
       ],
       "single_cost": 1,
       "ten_cost": 10,
@@ -1077,7 +1077,7 @@
       "id": 3001,
       "activity": 0,
       "currencies": [
-        21100002
+        21100005
       ],
       "single_cost": 1,
       "ten_cost": 10,
@@ -1436,18 +1436,18 @@
       "id": 4001,
       "activity": 0,
       "currencies": [
-        21100002
+        21100001
       ],
       "single_cost": 1,
-      "ten_cost": 10,
-      "ssr_pity": 80,
+      "ten_cost": 8,
+      "ssr_pity": 50,
       "sr_pity": 10,
       "featured_pity": 0,
       "start": 0,
       "end": 0,
       "daily_limit": 0,
       "reset_offset_minutes": 420,
-      "maximum_draws": 0,
+      "maximum_draws": 50,
       "rewards": [
         {
           "item": 11051509,
@@ -2154,7 +2154,7 @@
       "id": 3002,
       "activity": 0,
       "currencies": [
-        21100002
+        21100005
       ],
       "single_cost": 1,
       "ten_cost": 10,
